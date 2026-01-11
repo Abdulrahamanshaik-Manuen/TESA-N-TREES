@@ -8,140 +8,226 @@ const generateOTP = require('../utils/otpGenerator');
  * =========================
  */
 
-//  Get Rider Profile
-exports.getRiderProfile = async (req, res) => {
-    try {
-        const rider = await Rider.findById(req.params.riderId).select('-password');
-        if (!rider) return res.status(404).json({ message: 'Rider not found' });
-
-        res.json(rider);
-    } catch (err) {
-        res.status(500).json({ message: 'Server error' });
-    }
-};
-
-//  Update Rider Availability (Online / Offline)
-exports.updateAvailability = async (req, res) => {
-    try {
-        const { isAvailable } = req.body;
-
-        const rider = await Rider.findByIdAndUpdate(
-            req.params.riderId,
-            { isAvailable },
-            { new: true }
-        );
-
-        res.json({ message: 'Availability updated', rider });
-    } catch {
-        res.status(500).json({ message: 'Error updating availability' });
-    }
-};
-
 /**
  * =========================
- * RIDER ORDERS
+ * REGISTER RIDER
  * =========================
+ * POST /api/rider/register
  */
-
-//  Get all orders assigned to rider
-exports.getAssignedOrders = async (req, res) => {
+export const registerRider = async (req, res) => {
     try {
-        const orders = await Order.find({ rider: req.params.riderId })
-            .populate('customer', 'name phone')
-            .sort({ createdAt: -1 });
+        const {
+            name,
+            phone,
+            email,
+            password,
+            Location,
+            selfiePhoto,
+            vehicleType,
+            Rcnumber,
+            licenseNumber,
+            PanCardDetails,
+            Aadhar
+        } = req.body;
 
-        res.json(orders);
-    } catch {
-        res.status(500).json({ message: 'Error fetching orders' });
-    }
-};
-
-//  Rider picks up order from outlet
-exports.pickupOrder = async (req, res) => {
-    try {
-        const order = await Order.findById(req.params.orderId);
-
-        if (!order) return res.status(404).json({ message: 'Order not found' });
-
-        order.status = 'picked_up';
-        await order.save();
-
-        res.json({ message: 'Order picked up successfully' });
-    } catch {
-        res.status(500).json({ message: 'Pickup failed' });
-    }
-};
-
-//  Start delivery → generate OTP
-exports.startDelivery = async (req, res) => {
-    try {
-        const order = await Order.findById(req.params.orderId);
-
-        if (!order) return res.status(404).json({ message: 'Order not found' });
-
-        const otp = generateOTP();
-
-        order.deliveryOTP = otp;
-        order.status = 'out_for_delivery';
-
-        await order.save();
-
-        //  In real app → send OTP via SMS
-        res.json({
-            message: 'Delivery started, OTP sent to customer',
-            otp // remove in production
-        });
-    } catch {
-        res.status(500).json({ message: 'Failed to start delivery' });
-    }
-};
-
-//  Verify OTP and mark delivered
-exports.verifyDeliveryOTP = async (req, res) => {
-    try {
-        const { otp } = req.body;
-        const order = await Order.findById(req.params.orderId);
-
-        if (!order) return res.status(404).json({ message: 'Order not found' });
-
-        if (order.deliveryOTP !== otp) {
-            return res.status(400).json({ message: 'Invalid OTP' });
+        if (!name || !phone || !password || !Location || !selfiePhoto || !vehicleType || !licenseNumber || !Rcnumber || !PanCardDetails || !Aadhar) {
+            return res.status(400).json({ message: "All required fields missing" });
         }
 
-        order.status = 'delivered';
-        order.otpVerified = true;
-        order.deliveryOTP = null;
+        const existingRider = await Rider.findOne({ phone });
+        if (existingRider) {
+            return res.status(409).json({ message: "Rider already exists" });
+        }
 
-        await order.save();
+        const hashedPassword = await bcrypt.hash(password, 10);
 
-        // increase rider delivery count
-        await Rider.findByIdAndUpdate(order.rider, {
-            $inc: { totalDeliveries: 1 }
+        const rider = await Rider.create({
+            name,
+            phone,
+            email,
+            password: hashedPassword,
+            Location,
+            selfiePhoto,
+            vehicleType,
+            licenseNumber,
+            Rcnumber,
+            PanCardDetails,
+            Aadhar
         });
 
-        res.json({ message: 'Order delivered successfully' });
-    } catch {
-        res.status(500).json({ message: 'Delivery verification failed' });
+        res.status(201).json({
+            success: true,
+            message: "Rider registered successfully",
+            token: generateToken(rider._id),
+            rider: {
+                id: rider._id,
+                name: rider.name,
+                phone: rider.phone,
+                role: rider.role
+            }
+        });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
     }
 };
 
 /**
  * =========================
- * RIDER LOCATION
+ * LOGIN RIDER
  * =========================
+ * POST /api/rider/login
  */
 
-//  Update rider live location
-exports.updateLocation = async (req, res) => {
+export const loginRider = async (req, res) => {
     try {
-        const { lat, lng } = req.body;
+        const { phone, password } = req.body;
 
-        await Rider.findByIdAndUpdate(req.params.riderId, {
-            currentLocation: { lat, lng }
+        if (!phone || !password) {
+            return res.status(400).json({ message: "Phone and password required" });
+        }
+
+        const rider = await Rider.findOne({ phone });
+        if (!rider) {
+            return res.status(404).json({ message: "Rider not found" });
+        }
+
+        const isMatch = await bcrypt.compare(password, rider.password);
+        if (!isMatch) {
+            return res.status(401).json({ message: "Invalid credentials" });
+        }
+
+        res.json({
+            success: true,
+            message: "Login successful",
+            token: generateToken(rider._id),
+            rider: {
+                id: rider._id,
+                name: rider.name,
+                phone: rider.phone,
+                isAvailable: rider.isAvailable
+            }
         });
-
-        res.json({ message: 'Location updated' });
-    } catch {
-        res.status(500).json({ message: 'Location update failed' });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
     }
 };
+
+/**
+ * =========================
+ * GET RIDER PROFILE
+ * =========================
+ * GET /api/rider/profile
+ */
+
+export const getRiderProfile = async (req, res) => {
+    try {
+        res.json({
+            success: true,
+            rider: req.rider
+        });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+/**
+ * =========================
+ * UPDATE RIDER PROFILE
+ * =========================
+ * PUT /api/rider/profile
+ */
+export const updateRiderProfile = async (req, res) => {
+    try {
+        const { name, email, vehicleType } = req.body;
+
+        if (name) req.rider.name = name;
+        if (email) req.rider.email = email;
+        if (vehicleType) req.rider.vehicleType = vehicleType;
+
+        const updatedRider = await req.rider.save();
+
+        res.json({
+            success: true,
+            message: "Profile updated",
+            rider: updatedRider
+        });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+/**
+ * =========================
+ * TOGGLE AVAILABILITY
+ * =========================
+ * PUT /api/rider/availability
+ */
+export const updateAvailability = async (req, res) => {
+    try {
+        req.rider.isAvailable = !req.rider.isAvailable;
+        await req.rider.save();
+
+        res.json({
+            success: true,
+            message: "Availability updated",
+            isAvailable: req.rider.isAvailable
+        });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+/**
+ * =========================
+ * CHANGE PASSWORD
+ * =========================
+ * PUT /api/rider/change-password
+ */
+export const changeRiderPassword = async (req, res) => {
+    try {
+        const { oldPassword, newPassword } = req.body;
+
+        if (!oldPassword || !newPassword) {
+            return res.status(400).json({ message: "Passwords required" });
+        }
+
+        const isMatch = await bcrypt.compare(oldPassword, req.rider.password);
+        if (!isMatch) {
+            return res.status(401).json({ message: "Old password incorrect" });
+        }
+
+        req.rider.password = await bcrypt.hash(newPassword, 10);
+        await req.rider.save();
+
+        res.json({
+            success: true,
+            message: "Password updated successfully"
+        });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+/**
+ * =========================
+ * DELETE RIDER ACCOUNT
+ * =========================
+ * DELETE /api/rider/delete
+ */
+export const deleteRiderAccount = async (req, res) => {
+    try {
+        await Rider.findByIdAndDelete(req.rider._id);
+
+        res.json({
+            success: true,
+            message: "Rider account deleted"
+        });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+
+
+
+
