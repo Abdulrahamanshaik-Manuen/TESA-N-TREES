@@ -1,4 +1,4 @@
-const express = require('express');
+import express from 'express';
 const mongoose = require('mongoose');
 const dotenv = require('dotenv');
 
@@ -9,6 +9,13 @@ const app = express();
 
 // Middleware
 app.use(express.json());
+
+//helps files and directories for working 
+const path = require('path');
+//using middlewares to server static files for rendering websites 
+app.use(express.static(path.join(__dirname, 'public')));
+
+
 
 // Import Routes
 const riderRoutes = require('../Routes/riderRoutes');
