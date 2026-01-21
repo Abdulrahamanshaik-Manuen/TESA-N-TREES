@@ -1,24 +1,25 @@
+import dotenv from 'dotenv';
 import express from 'express';
-const mongoose = require('mongoose');
-const dotenv = require('dotenv');
+import path from 'path';
+import { fileURLToPath } from 'url';
+import connectDB from '../config/db.js';
+import riderRoutes from '../Routes/riderRoutes.js';
 
 // Load env variables
-dotenv.config();
+dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 
 const app = express();
 
 // Middleware
 app.use(express.json());
 
-//helps files and directories for working 
-const path = require('path');
 //using middlewares to server static files for rendering websites 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
 app.use(express.static(path.join(__dirname, 'public')));
 
-
-
 // Import Routes
-const riderRoutes = require('../Routes/riderRoutes');
 
 // Register Routes
 app.use('/api/rider', riderRoutes);
@@ -29,14 +30,7 @@ app.get('/', (req, res) => {
 });
 
 // MongoDB Connection
-mongoose
-    .connect(process.env.MONGO_URI)
-    .then(() => {
-        console.log('✅ MongoDB Connected');
-    })
-    .catch((err) => {
-        console.error('❌ MongoDB Error:', err.message);
-    });
+connectDB();
 
 // Start Server
 const PORT = process.env.PORT || 3000;
