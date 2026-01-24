@@ -1,45 +1,63 @@
 import dotenv from 'dotenv';
 import express from 'express';
-import fs from 'fs';
+import cors from 'cors';
 import path from 'path';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 import connectDB from '../config/db.js';
 import riderRoutes from '../Routes/riderRoutes.js';
+import adminRoutes from '../Routes/adminRoutes.js';
 
-// Define __dirname for ES modules
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Load env variables
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const app = express();
-
-// Middleware
+app.use(cors());
 app.use(express.json());
 
-// Import Routes
-
-// Serve index.html from project root
 app.get('/', (req, res) => {
     res.sendFile(path.resolve(__dirname, '../index.html'));
 });
 
-// Register Routes
+app.get('/adminDashboard', (req, res) => {
+    const adminPath = path.resolve(__dirname, '../admin.html');
+    console.log('Admin dashboard path:', adminPath);
+
+    // Check if file exists before sending
+    if (fs.existsSync(adminPath)) {
+        res.sendFile(adminPath);
+    } else {
+        console.error('Admin dashboard file not found at:', adminPath);
+        res.status(404).send('Admin dashboard file not found');
+    }
+});
+
 app.use('/api/rider', riderRoutes);
+app.use('/api/admin', adminRoutes);
 
-// Test route
-// app.get('/', (req, res) => {
-//     res.send('Rider service running successfully 🚴‍♂️');
-// });        test routes 
-
-// MongoDB Connection
 connectDB();
 
-// Start Server
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
+
+const server = app.listen(PORT, () => {
     console.log(`🚀 Server running on port ${PORT}`);
+});
+
+// Graceful shutdown
+process.on('SIGTERM', () => {
+    console.log('SIGTERM received, shutting down gracefully');
+    server.close(() => {
+        console.log('Process terminated');
+    });
+});
+
+process.on('SIGINT', () => {
+    console.log('SIGINT received, shutting down gracefully');
+    server.close(() => {
+        console.log('Process terminated');
+    });
 });
 
 
