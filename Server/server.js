@@ -14,11 +14,20 @@ const __dirname = path.dirname(__filename);
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const app = express();
-app.use(cors());
-app.use(express.json());
+// Modern Express middleware setup
+app.use(cors({
+    origin: process.env.NODE_ENV === 'production' ? process.env.FRONTEND_URL : '*',
+    credentials: true
+}));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 app.get('/', (req, res) => {
     res.sendFile(path.resolve(__dirname, '../index.html'));
+});
+
+app.get('/riderDashboard', (req, res) => {
+    res.sendFile(path.resolve(__dirname, '../riderDashboard.html'));
 });
 
 app.get('/adminDashboard', (req, res) => {
@@ -59,7 +68,4 @@ process.on('SIGINT', () => {
         console.log('Process terminated');
     });
 });
-
-
-
 
