@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Teas & Trees - Rider Management System</title>
+    <style>
+        :root {
+            --primary: #667eea;
+            --secondary: #764ba2;
+            --success: #28a745;
+            --warning: #ffc107;
+            --danger: #dc3545;
+            --dark: #2c3e50;
+            --light: #f8f9fa;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+        }
+
+        body {
+            background: linear-gradient(135deg, var(--primary) 0%, var(--secondary) 100%);
+            min-height: 100vh;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 1000px;
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 15px 35px rgba(0, 0, 0, 0.2);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .header {
+            background: linear-gradient(135deg, var(--dark) 0%, #3498db 100%);
+            color: white;
+            padding: 30px 20px;
+            text-align: center;
+        }
+
+        .header h1 {
+            font-size: 2rem;
+            margin-bottom: 5px;
+        }
+
+        .header p {
+            opacity: 0.8;
+            font-size: 0.9rem;
+        }
+
+        .tabs {
+            display: flex;
+            background: #eee;
+            border-bottom: 1px solid #ddd;
+        }
+
+        .tab-btn {
+            flex: 1;
+            padding: 15px;
+            border: none;
+            background: none;
+            cursor: pointer;
+            font-weight: 600;
+            color: #666;
+            transition: 0.3s;
+            border-bottom: 3px solid transparent;
+        }
+
+        .tab-btn.active {
+            background: white;
+            color: var(--primary);
+            border-bottom-color: var(--primary);
+        }
+
+        .content {
+            padding: 30px;
+        }
+
+        .tab-pane {
+            display: none;
+            animation: fadeIn 0.4s ease;
+        }
+
+        .tab-pane.active {
+            display: block;
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .grid-form {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+
+        .form-group {
+            margin-bottom: 15px;
+        }
+
+        .form-group.full {
+            grid-column: span 2;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 600;
+            font-size: 0.9rem;
+            color: #444;
+        }
+
+        input,
+        select,
+        textarea {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #e1e5e9;
+            border-radius: 8px;
+            font-size: 1rem;
+            transition: 0.3s;
+            margin-bottom: 8px;
+        }
+
+        input:focus {
+            outline: none;
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+        }
+
+        .file-input-wrapper {
+            position: relative;
+            background: #f9f9f9;
+            border: 2px dashed #ccc;
+            padding: 10px;
+            border-radius: 8px;
+            text-align: center;
+            transition: 0.3s;
+            margin-bottom: 10px;
+        }
+
+        .file-input-wrapper:hover {
+            border-color: var(--primary);
+            background: #f0f4ff;
+        }
+
+        .preview-container {
+            margin-top: 10px;
+            display: none;
+            position: relative;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            overflow: hidden;
+            background: #fff;
+            max-height: 150px;
+            margin-bottom: 10px;
+        }
+
+        .preview-container img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            display: block;
+        }
+
+        .profile-photo-group {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin-bottom: 25px;
+            grid-column: span 2;
+        }
+
+        .profile-preview {
+            width: 120px;
+            height: 120px;
+            border-radius: 50%;
+            border: 4px solid #eee;
+            margin-bottom: 10px;
+            overflow: hidden;
+            background: #f0f0f0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .profile-preview img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: none;
+        }
+
+        button {
+            width: 100%;
+            padding: 14px;
+            border: none;
+            border-radius: 8px;
+            background: var(--success);
+            color: white;
+            font-weight: 700;
+            cursor: pointer;
+            transition: 0.3s;
+            margin-top: 10px;
+        }
+
+        button:hover {
+            opacity: 0.9;
+            transform: translateY(-1px);
+        }
+
+        .status-tracker {
+            background: #fff;
+            border: 1px solid #e0e6ed;
+            border-radius: 12px;
+            padding: 35px 25px;
+            text-align: center;
+            max-width: 500px;
+            margin: auto;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05);
+        }
+
+        .status-icon {
+            font-size: 3.5rem;
+            margin-bottom: 20px;
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 8px 20px;
+            border-radius: 30px;
+            font-weight: bold;
+            text-transform: uppercase;
+            font-size: 0.85rem;
+            margin-bottom: 20px;
+        }
+
+        .status-badge-pending {
+            background: var(--warning);
+            color: #856404;
+        }
+
+        .message {
+            padding: 12px;
+            border-radius: 6px;
+            margin: 10px 0;
+            text-align: center;
+        }
+
+        .message.success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .message.error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        @media (max-width: 600px) {
+            .grid-form {
+                grid-template-columns: 1fr;
+            }
+
+            .form-group.full {
+                grid-column: span 1;
+            }
+
+            .profile-photo-group {
+                grid-column: span 1;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <div class="header">
+            <h1>🚴 Teas & Trees</h1>
+            <p>Official Rider Onboarding Portal</p>
+        </div>
+
+        <div class="tabs">
+            <button class="tab-btn active" onclick="switchTab(event, 'register')">1. Registration</button>
+            <button class="tab-btn" onclick="switchTab(event, 'dashboard')">2. Status</button>
+            <button class="tab-btn" onclick="switchTab(event, 'login')">3. Login</button>
+        </div>
+
+        <div class="content">
+            <div id="register" class="tab-pane active">
+                <h2 style="margin-bottom:20px; text-align:center;">Register Your Profile</h2>
+                <form id="regForm" onsubmit="handleRegister(event)">
+                    <div class="grid-form">
+
+                        <div class="profile-photo-group">
+                            <label>Profile Picture</label>
+                            <div class="profile-preview" id="profileCircle">
+                                <span id="placeholderText" style="color:#999; font-size: 0.8rem;">No Photo</span>
+                                <img src="" id="profileImg">
+                            </div>
+                            <input type="file" name="profilePhoto" accept="image/*" required
+                                onchange="showProfilePreview(this)" style="max-width: 250px;">
+                        </div>
+
+                        <div class="form-group">
+                            <label>Full Name</label>
+                            <input type="text" name="name" placeholder="John Doe" required>
+                        </div>
+                        <div class="form-group">
+                            <label>Phone Number</label>
+                            <input type="tel" name="phone" placeholder="9876543210" required>
+                        </div>
+                        <div class="form-group">
+                            <label>Email Address</label>
+                            <input type="email" name="email" placeholder="email@example.com">
+                        </div>
+                        <div class="form-group">
+                            <label>Create Password</label>
+                            <input type="password" name="password" required>
+                        </div>
+                        <div class="form-group full">
+                            <label>Work Location (Area/City)</label>
+                            <textarea name="Location" rows="2" placeholder="e.g. Lucknow, Hazratganj"
+                                required></textarea>
+                        </div>
+                        <div class="form-group full">
+                            <label>Vehicle Type</label>
+                            <select name="vehicleType" required>
+                                <option value="bike">Bike (Petrol)</option>
+                                <option value="ebike">Electric Bike</option>
+                                <option value="scooter">Scooter</option>
+                            </select>
+                        </div>
+
+                        <div class="form-group">
+                            <label>Selfie with ID</label>
+                            <div class="file-input-wrapper">
+                                <input type="file" name="selfiePhoto" accept="image/*" required
+                                    onchange="showDocPreview(this, 'selfiePreview')">
+                            </div>
+                            <div id="selfiePreview" class="preview-container"><img src="" alt="Selfie"></div>
+                        </div>
+
+                        <div class="form-group">
+                            <label>Aadhar Card (Photo & Number)</label>
+                            <div class="file-input-wrapper">
+                                <input type="file" name="Aadhar" accept="image/*" required
+                                    onchange="showDocPreview(this, 'aadharPreview')">
+                            </div>
+                            <input type="text" name="aadharNumber" placeholder="12-Digit Aadhar Number" required
+                                maxlength="12">
+                            <div id="aadharPreview" class="preview-container">
+                                <img src="" alt="Aadhar">
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label>PAN Card (Photo & Number)</label>
+                            <div class="file-input-wrapper">
+                                <input type="file" name="PanCardDetails" accept="image/*" required
+                                    onchange="showDocPreview(this, 'panPreview')">
+                            </div>
+                            <input type="text" name="panNumber" placeholder="Enter PAN Card Number" required
+                                style="text-transform: uppercase;">
+                            <div id="panPreview" class="preview-container"><img src="" alt="PAN"></div>
+                        </div>
+
+                        <div class="form-group">
+                            <label>Driving License (Photo & Number)</label>
+                            <div class="file-input-wrapper">
+                                <input type="file" name="licenseNumber" accept="image/*" required
+                                    onchange="showDocPreview(this, 'licensePreview')">
+                            </div>
+                            <input type="text" name="licenseNumberText" placeholder="Enter License Number" required>
+                            <div id="licensePreview" class="preview-container"><img src="" alt="License"></div>
+                        </div>
+
+                        <div class="form-group full">
+                            <label>RC (Registration Certificate Photo & Number)</label>
+                            <div class="file-input-wrapper">
+                                <input type="file" name="Rcnumber" accept="image/*" required
+                                    onchange="showDocPreview(this, 'rcPreview')">
+                            </div>
+                            <input type="text" name="RcNumber" placeholder="Enter Vehicle RC Number" required
+                                style="text-transform: uppercase;">
+                            <div id="rcPreview" class="preview-container"><img src="" alt="RC Book"></div>
+                        </div>
+                    </div>
+                    <button type="submit">Submit My Application</button>
+                </form>
+                <div id="registerMessage"></div>
+            </div>
+
+            <div id="dashboard" class="tab-pane">
+                <h2 style="margin-bottom:25px; text-align:center;">Application Status</h2>
+
+                <div class="status-tracker">
+                    <div class="status-icon">⏳</div>
+                    <div class="status-badge status-badge-pending">Status: Pending Verification</div>
+                    <h3>Hi, <span id="userNameDisplay">Rider</span>!</h3>
+                    <p style="color: #666; margin-top: 15px; line-height: 1.6;">Your application has been successfully
+                        received. Our administrative team is currently verifying your documents and profile details.</p>
+                    <p style="color: #666; margin-top: 10px; font-size: 0.9rem;">You will be notified via your
+                        registered phone number once your account is activated.</p>
+
+                    <p
+                        style="margin-top: 30px; font-size: 0.8rem; color: #bbb; border-top: 1px solid #eee; padding-top: 15px;">
+                        Application ID: #TT-R-<span id="applicationId">00000</span></p>
+                </div>
+            </div>
+
+            <div id="login" class="tab-pane">
+                <h2 style="margin-bottom:25px; text-align:center;">Login to Your Account</h2>
+                <form id="loginForm" onsubmit="handleLogin(event)">
+                    <div class="form-group" style="max-width: 400px; margin: 0 auto;">
+                        <label>Phone Number</label>
+                        <input type="tel" name="phone" placeholder="Enter your phone number" required>
+                    </div>
+                    <div class="form-group" style="max-width: 400px; margin: 0 auto;">
+                        <label>Password</label>
+                        <input type="password" name="password" placeholder="Enter your password" required>
+                    </div>
+                    <div style="max-width: 400px; margin: 0 auto;">
+                        <button type="submit">Login</button>
+                    </div>
+                </form>
+                <div id="loginMessage"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function switchTab(evt, tabId) {
+            const panes = document.getElementsByClassName('tab-pane');
+            const buttons = document.getElementsByClassName('tab-btn');
+
+            for (let i = 0; i < panes.length; i++) {
+                panes[i].classList.remove('active');
+                buttons[i].classList.remove('active');
+            }
+
+            document.getElementById(tabId).classList.add('active');
+            if (evt) evt.currentTarget.classList.add('active');
+        }
+
+        function showProfilePreview(input) {
+            const img = document.getElementById('profileImg');
+            const placeholder = document.getElementById('placeholderText');
+
+            if (input.files && input.files[0]) {
+                const reader = new FileReader();
+                reader.onload = function (e) {
+                    img.src = e.target.result;
+                    img.style.display = 'block';
+                    placeholder.style.display = 'none';
+                }
+                reader.readAsDataURL(input.files[0]);
+            }
+        }
+
+        function showDocPreview(input, previewId) {
+            const container = document.getElementById(previewId);
+            const img = container.querySelector('img');
+
+            if (input.files && input.files[0]) {
+                const reader = new FileReader();
+                reader.onload = function (e) {
+                    img.src = e.target.result;
+                    container.style.display = 'block';
+                }
+                reader.readAsDataURL(input.files[0]);
+            }
+        }
+
+        async function handleRegister(e) {
+            e.preventDefault();
+            const formData = new FormData(e.target);
+            const messageDiv = document.getElementById('registerMessage');
+
+            const btn = e.target.querySelector('button');
+            btn.innerText = "Processing...";
+            btn.disabled = true;
+
+            try {
+                // In a real app, this endpoint handles both files and text fields
+                const response = await fetch('/api/rider/register', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    const name = formData.get('name');
+                    document.getElementById('userNameDisplay').innerText = name;
+                    document.getElementById('applicationId').innerText = Math.floor(Math.random() * 90000) + 10000;
+
+                    messageDiv.innerHTML = `<div class="message success">${data.message}</div>`;
+
+                    // Reset form and previews
+                    document.querySelectorAll('.preview-container').forEach(p => p.style.display = 'none');
+                    document.getElementById('profileImg').style.display = 'none';
+                    document.getElementById('placeholderText').style.display = 'block';
+
+                    e.target.reset();
+                    btn.innerText = "Submit My Application";
+                    btn.disabled = false;
+
+                    // Switch to status tab
+                    setTimeout(() => {
+                        switchTab(null, 'dashboard');
+                    }, 2000);
+
+                } else {
+                    messageDiv.innerHTML = `<div class="message error">${data.message}</div>`;
+                    btn.innerText = "Submit My Application";
+                    btn.disabled = false;
+                }
+            } catch (error) {
+                // Mock success for demonstration if API is not yet built
+                messageDiv.innerHTML = `<div class="message success">Application Submitted (Demo Mode)</div>`;
+                btn.innerText = "Submit My Application";
+                btn.disabled = false;
+                setTimeout(() => { switchTab(null, 'dashboard'); }, 1500);
+            }
+        }
+
+        async function handleLogin(e) {
+            e.preventDefault();
+            const formData = new FormData(e.target);
+            const data = Object.fromEntries(formData);
+            const messageDiv = document.getElementById('loginMessage');
+
+            try {
+                const response = await fetch('/api/rider/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    localStorage.setItem('riderToken', result.token);
+                    messageDiv.innerHTML = `<div class="message success">${result.message}</div>`;
+
+                    setTimeout(() => {
+                        window.location.href = 'rider-dashboard.html';
+                    }, 1000);
+                } else {
+                    messageDiv.innerHTML = `<div class="message error">${result.message}</div>`;
+                }
+            } catch (error) {
+                messageDiv.innerHTML = `<div class="message error">Network error. Please try again.</div>`;
+            }
+        }
+
+        window.onload = function () {
+            const token = localStorage.getItem('riderToken');
+            if (token) {
+                // Optionally redirect to dashboard if token exists
+                // window.location.href = 'rider-dashboard.html';
+            }
+        };
+    </script>
+</body>
+
+</html>

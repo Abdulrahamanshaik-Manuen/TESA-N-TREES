@@ -1,17 +1,57 @@
-const express = require('express');
+import express from 'express';
+import multer from 'multer';
+import Rider from '../models/rider.js';
+import {
+    registerRider,
+    loginRider,
+    getMyOrders,
+    pickUpOrder,
+    startDelivery,
+    verifyOTPAndDeliver,
+    getRiderProfile,
+    updateRiderProfile,
+    uploadProfilePhoto,
+    getProfilePhoto,
+    getDashboardStats,
+    getRiderEarnings,
+    getRiderDocuments,
+    getRiderDocumentImages,
+    getDocumentImage,
+    uploadRiderDocuments
+} from '../Controllers/riderControllers.js';
+import { authenticateToken, authenticateRider } from '../Middlewares/authMiddleware.js';
+
 const router = express.Router();
-const riderCtrl = require('../Controllers/riderControllers');
+const upload = multer({ storage: multer.memoryStorage() });
 
-// Rider dashboard
-router.get('/orders/:riderId', riderCtrl.getMyOrders);
+router.post('/register', upload.fields([
+    { name: 'profilePhoto', maxCount: 1 },
+    { name: 'selfiePhoto', maxCount: 1 },
+    { name: 'Aadhar', maxCount: 1 },
+    { name: 'PanCardDetails', maxCount: 1 },
+    { name: 'licenseNumber', maxCount: 1 },
+    { name: 'Rcnumber', maxCount: 1 }
+]), registerRider);
 
-// Pickup food
-router.put('/pickup/:orderId', riderCtrl.pickUpOrder);
+router.post('/login', loginRider);
 
-// Start delivery (generate OTP)
-router.put('/start-delivery/:orderId', riderCtrl.startDelivery);
+// Protected routes
+router.use(authenticateToken);
+router.use(authenticateRider);
 
-// Verify OTP & mark delivered
-router.put('/deliver/:orderId', riderCtrl.verifyOTPAndDeliver);
+router.get('/profile', getRiderProfile);
+router.put('/profile', updateRiderProfile);
+router.post('/profile/photo', upload.single('profilePhoto'), uploadProfilePhoto);
+router.get('/profile/photo/:id', getProfilePhoto);
+router.get('/dashboard-stats', getDashboardStats);
+router.get('/orders', getMyOrders);
+router.get('/earnings', getRiderEarnings);
+router.get('/documents', getRiderDocuments);
+router.get('/documents/images', getRiderDocumentImages);
+router.post('/documents/upload', upload.any(), uploadRiderDocuments);
+router.get('/documents/:docType/:id', getDocumentImage);
+router.put('/pickup/:orderId', pickUpOrder);
+router.put('/start-delivery/:orderId', startDelivery);
+router.put('/deliver/:orderId', verifyOTPAndDeliver);
 
-module.exports = router;
+export default router;

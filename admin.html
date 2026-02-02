@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Admin Panel - Teas & Trees</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            background: #f5f5f5;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+        }
+
+        h1 {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        .form-group {
+            margin-bottom: 15px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+        }
+
+        input,
+        button {
+            width: 100%;
+            padding: 10px;
+            margin-bottom: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }
+
+        button {
+            background: #007bff;
+            color: white;
+            border: none;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background: #0056b3;
+        }
+
+        .message {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+
+        .success {
+            background: #d4edda;
+            color: #155724;
+        }
+
+        .error {
+            background: #f8d7da;
+            color: #721c24;
+        }
+
+        .rider-card {
+            border: 1px solid #ddd;
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+
+        .rider-actions {
+            margin-top: 10px;
+        }
+
+        .rider-actions button {
+            width: auto;
+            margin-right: 10px;
+        }
+
+        .stats {
+            display: flex;
+            gap: 20px;
+            margin: 20px 0;
+        }
+
+        .stat-card {
+            background: #007bff;
+            color: white;
+            padding: 20px;
+            border-radius: 4px;
+            text-align: center;
+            flex: 1;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <h1>Admin Panel - Teas & Trees</h1>
+
+        <!-- Admin Login -->
+        <div id="admin-login">
+            <h2>Admin Login</h2>
+            <form id="adminLoginForm">
+                <div class="form-group">
+                    <label>Email</label>
+                    <input name="email" type="email" required>
+                </div>
+                <div class="form-group">
+                    <label>Password</label>
+                    <input name="password" type="password" required>
+                </div>
+                <button type="submit">Login</button>
+            </form>
+            <div id="adminLoginMessage"></div>
+        </div>
+
+        <!-- Admin Dashboard -->
+        <div id="admin-dashboard" style="display: none;">
+            <h2>Admin Dashboard</h2>
+            <div class="stats">
+                <div class="stat-card">
+                    <h3 id="pendingCount">0</h3>
+                    <p>Pending Riders</p>
+                </div>
+                <div class="stat-card">
+                    <h3 id="approvedCount">0</h3>
+                    <p>Approved Riders</p>
+                </div>
+                <div class="stat-card">
+                    <h3 id="totalCount">0</h3>
+                    <p>Total Riders</p>
+                </div>
+            </div>
+            <button onclick="loadPendingRiders()">View Pending Riders</button>
+            <button onclick="loadAllRiders()">View All Riders</button>
+            <button onclick="logoutAdmin()">Logout</button>
+            <div id="ridersList"></div>
+            <div id="adminMessage"></div>
+        </div>
+    </div>
+
+    <script>
+        let adminToken = localStorage.getItem('adminToken');
+
+        // Initialize
+        if (adminToken) {
+            document.getElementById('admin-login').style.display = 'none';
+            document.getElementById('admin-dashboard').style.display = 'block';
+            loadDashboardStats();
+        }
+
+        // Admin Login
+        document.getElementById('adminLoginForm').addEventListener('submit', async function (e) {
+            e.preventDefault();
+            const formData = new FormData(this);
+            const data = Object.fromEntries(formData);
+            const messageDiv = document.getElementById('adminLoginMessage');
+
+            try {
+                const response = await fetch('/api/admin/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    adminToken = result.token;
+                    localStorage.setItem('adminToken', adminToken);
+                    document.getElementById('admin-login').style.display = 'none';
+                    document.getElementById('admin-dashboard').style.display = 'block';
+                    loadDashboardStats();
+                    messageDiv.innerHTML = `<div class="message success">${result.message}</div>`;
+                } else {
+                    messageDiv.innerHTML = `<div class="message error">${result.message}</div>`;
+                }
+            } catch (error) {
+                messageDiv.innerHTML = `<div class="message error">Network error. Please try again.</div>`;
+            }
+        });
+
+        // Load Dashboard Stats
+        async function loadDashboardStats() {
+            try {
+                const response = await fetch('/api/admin/riders', {
+                    headers: { 'Authorization': `Bearer ${adminToken}` }
+                });
+
+                const data = await response.json();
+                if (response.ok) {
+                    const pending = data.riders.filter(r => r.verificationStatus === 'pending').length;
+                    const approved = data.riders.filter(r => r.verificationStatus === 'approved').length;
+
+                    document.getElementById('pendingCount').textContent = pending;
+                    document.getElementById('approvedCount').textContent = approved;
+                    document.getElementById('totalCount').textContent = data.count;
+                }
+            } catch (error) {
+                console.error('Error loading stats:', error);
+            }
+        }
+
+        // Load Pending Riders
+        async function loadPendingRiders() {
+            try {
+                const response = await fetch('/api/admin/riders/pending', {
+                    headers: { 'Authorization': `Bearer ${adminToken}` }
+                });
+
+                const data = await response.json();
+                displayRiders(data.riders, true);
+            } catch (error) {
+                document.getElementById('adminMessage').innerHTML = `<div class="message error">Error loading riders</div>`;
+            }
+        }
+
+        // Load All Riders
+        async function loadAllRiders() {
+            try {
+                const response = await fetch('/api/admin/riders', {
+                    headers: { 'Authorization': `Bearer ${adminToken}` }
+                });
+
+                const data = await response.json();
+                displayRiders(data.riders, false);
+            } catch (error) {
+                document.getElementById('adminMessage').innerHTML = `<div class="message error">Error loading riders</div>`;
+            }
+        }
+
+        // Display Riders
+        function displayRiders(riders, showActions) {
+            const container = document.getElementById('ridersList');
+
+            if (riders.length === 0) {
+                container.innerHTML = '<p>No riders found.</p>';
+                return;
+            }
+
+            container.innerHTML = riders.map(rider => `
+                <div class="rider-card">
+                    <h3>${rider.name}</h3>
+                    <p><strong>Phone:</strong> ${rider.phone}</p>
+                    <p><strong>Email:</strong> ${rider.email || 'N/A'}</p>
+                    <p><strong>Location:</strong> ${rider.Location}</p>
+                    <p><strong>Vehicle:</strong> ${rider.documents?.vehicleType || 'N/A'}</p>
+                    <p><strong>Status:</strong> ${rider.verificationStatus}</p>
+                    <p><strong>Registered:</strong> ${new Date(rider.createdAt).toLocaleDateString()}</p>
+                    ${rider.adminComments ? `<p><strong>Comments:</strong> ${rider.adminComments}</p>` : ''}
+                    ${showActions ? `
+                        <div class="rider-actions">
+                            <button onclick="verifyRider('${rider._id}', 'approved')">Approve</button>
+                            <button onclick="verifyRider('${rider._id}', 'rejected')">Reject</button>
+                            <button onclick="viewRiderDetails('${rider._id}')">View Details</button>
+                        </div>
+                    ` : ''}
+                </div>
+            `).join('');
+        }
+
+        // Verify Rider
+        async function verifyRider(riderId, status) {
+            const comments = prompt('Add comments (optional):');
+
+            try {
+                const response = await fetch(`/api/admin/riders/${riderId}/verify`, {
+                    method: 'PUT',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${adminToken}`
+                    },
+                    body: JSON.stringify({ status, comments })
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    document.getElementById('adminMessage').innerHTML = `<div class="message success">${data.message}</div>`;
+                    loadDashboardStats();
+                    loadPendingRiders();
+                } else {
+                    document.getElementById('adminMessage').innerHTML = `<div class="message error">${data.message}</div>`;
+                }
+            } catch (error) {
+                document.getElementById('adminMessage').innerHTML = `<div class="message error">Network error</div>`;
+            }
+        }
+
+        // View Rider Details
+        async function viewRiderDetails(riderId) {
+            try {
+                const response = await fetch(`/api/admin/riders/${riderId}/details`, {
+                    headers: { 'Authorization': `Bearer ${adminToken}` }
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    alert(`Rider Details:\n\nName: ${data.rider.name}\nPhone: ${data.rider.phone}\nEmail: ${data.rider.email}\nLocation: ${data.rider.Location}\nStatus: ${data.rider.verificationStatus}\n\nDocuments are stored securely in the database.`);
+                }
+            } catch (error) {
+                alert('Error loading rider details');
+            }
+        }
+
+        // Logout Admin
+        function logoutAdmin() {
+            adminToken = null;
+            localStorage.removeItem('adminToken');
+            document.getElementById('admin-login').style.display = 'block';
+            document.getElementById('admin-dashboard').style.display = 'none';
+            document.getElementById('adminLoginMessage').innerHTML = `<div class="message success">Logged out successfully</div>`;
+        }
+    </script>
+</body>
+
+</html>

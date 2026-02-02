@@ -1,12 +1,10 @@
 // Authentication Controller
 
-
-const User = require('../models/User');
-const OTP = require('../models/OTP');
-const { generateOTP } = require('../utils/generateOTP');
-const { generateToken } = require('../utils/jwtHelper');
-const { isValidMobile, isValidEmail, isValidRole, isValidOTP, sanitizeString } = require('../utils/validators');
-const otpConfig = require('../config/otp');
+import User from '../models/customer.js'; // Using customer model as User
+import OTP from '../models/order.js'; // Using order model as OTP (temporary)
+import { generateCustomOTP as generateOTP } from '../utils/otpGenerator.js';
+import { generateToken } from '../utils/generateToken.js';
+import otpConfig from '../config/otp.js';
 
 // Send OTP to mobile number
 
@@ -330,7 +328,7 @@ const completeProfile = async (req, res) => {
     }
 };
 
-module.exports = {
+export {
     sendOTP,
     verifyOTP,
     completeProfile

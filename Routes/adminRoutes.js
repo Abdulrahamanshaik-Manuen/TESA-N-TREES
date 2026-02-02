@@ -1,0 +1,28 @@
+import express from 'express';
+import {
+    loginAdmin,
+    getPendingRiders,
+    verifyRider,
+    getAllRiders,
+    getRiderDetails
+} from '../Controllers/adminControllers.js';
+import {
+    authenticateToken,
+    authenticateAdmin,
+    requireAdmin
+} from '../Middlewares/authMiddleware.js';
+
+const router = express.Router();
+
+router.post('/login', loginAdmin);
+
+router.use(authenticateToken);
+router.use(authenticateAdmin);
+router.use(requireAdmin);
+
+router.get('/riders/pending', getPendingRiders);
+router.get('/riders', getAllRiders);
+router.get('/riders/:riderId/details', getRiderDetails);
+router.put('/riders/:riderId/verify', verifyRider);
+
+export default router;

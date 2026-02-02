@@ -1,4 +1,4 @@
-import order from "../models/order.js";
+import Order from "../models/order.js";
 
 /*
   CUSTOMER → CREATE ORDER
