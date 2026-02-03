@@ -2,7 +2,8 @@ import bcrypt from 'bcrypt';
 import Rider from '../models/rider.js';
 import Order from '../models/order.js';
 import generateOTP from '../utils/otpGenerator.js';
-import generateToken from '../utils/generateToken.js';
+import jwt from 'jsonwebtoken';
+import jwtConfig from '../config/jwt.js';
 
 export const registerRider = async (req, res) => {
     try {
@@ -19,17 +20,26 @@ export const registerRider = async (req, res) => {
 
         const hashedPassword = await bcrypt.hash(password, 10);
 
-        const profilePhoto = req.files.profilePhoto?.[0]?.buffer;
+        // Helper to extract file buffer safely (handles both array and object formats)
+        const getFile = (files, field) => {
+            if (!files) return undefined;
+            if (Array.isArray(files)) {
+                return files.find(f => f.fieldname === field)?.buffer;
+            }
+            return files[field]?.[0]?.buffer;
+        };
+
+        const profilePhoto = getFile(req.files, 'profilePhoto');
 
         const documents = {
-            selfiePhoto: req.files.selfiePhoto?.[0]?.buffer,
-            Aadhar: req.files.Aadhar?.[0]?.buffer,
+            selfiePhoto: getFile(req.files, 'selfiePhoto'),
+            Aadhar: getFile(req.files, 'Aadhar'),
             aadharNumber,
-            PanCardDetails: req.files.PanCardDetails?.[0]?.buffer,
+            PanCardDetails: getFile(req.files, 'PanCardDetails'),
             panNumber,
-            licenseNumber: req.files.licenseNumber?.[0]?.buffer,
+            licenseNumber: getFile(req.files, 'licenseNumber'),
             licenseNumberText,
-            Rcnumber: req.files.Rcnumber?.[0]?.buffer,
+            Rcnumber: getFile(req.files, 'Rcnumber'),
             rcNumber: RcNumber,
             vehicleType
         };
@@ -47,7 +57,10 @@ export const registerRider = async (req, res) => {
         res.status(201).json({
             success: true,
             message: "Rider registered successfully",
-            token: generateToken(rider._id),
+            token: jwt.sign({ id: String(rider._id) }, jwtConfig.secret, {
+                expiresIn: jwtConfig.expiresIn,
+                algorithm: jwtConfig.algorithm
+            }),
             rider: { id: rider._id, name: rider.name, phone: rider.phone, role: rider.role }
         });
 
@@ -64,13 +77,10 @@ export const loginRider = async (req, res) => {
             return res.status(400).json({ message: "Phone and password required" });
         }
 
-        const rider = await Rider.findOne({ phone });
+        // Optimize: Exclude heavy binary files (images) to speed up login
+        const rider = await Rider.findOne({ phone }).select('-documents.selfiePhoto -documents.Aadhar -documents.PanCardDetails -documents.licenseNumber -documents.Rcnumber -profilePhoto');
         if (!rider) {
             return res.status(404).json({ message: "Rider not found" });
-        }
-
-        if (rider.verificationStatus !== 'approved') {
-            return res.status(403).json({ message: "Account not verified yet. Please wait for admin approval." });
         }
 
         const isMatch = await bcrypt.compare(password, rider.password);
@@ -81,7 +91,10 @@ export const loginRider = async (req, res) => {
         res.json({
             success: true,
             message: "Login successful",
-            token: generateToken(rider._id),
+            token: jwt.sign({ id: String(rider._id) }, jwtConfig.secret, {
+                expiresIn: jwtConfig.expiresIn,
+                algorithm: jwtConfig.algorithm
+            }),
             rider: {
                 id: rider._id,
                 name: rider.name,
@@ -91,8 +104,20 @@ export const loginRider = async (req, res) => {
                 isAvailable: rider.isAvailable,
                 verificationStatus: rider.verificationStatus,
                 vehicleType: rider.documents?.vehicleType || 'Not specified',
-                profilePhoto: rider.profilePhoto ? `/api/rider/profile/photo/${rider._id}` : null,
-                role: rider.role
+                profilePhoto: `/api/rider/profile/photo/${rider._id}`,
+                role: rider.role,
+                documents: {
+                    selfiePhoto: `/api/rider/documents/selfiePhoto/${rider._id}`,
+                    Aadhar: `/api/rider/documents/Aadhar/${rider._id}`,
+                    PanCardDetails: `/api/rider/documents/PanCardDetails/${rider._id}`,
+                    licenseNumber: `/api/rider/documents/licenseNumber/${rider._id}`,
+                    Rcnumber: `/api/rider/documents/Rcnumber/${rider._id}`,
+                    // Include document numbers/details
+                    aadharNumber: rider.documents?.aadharNumber || '',
+                    panNumber: rider.documents?.panNumber || '',
+                    licenseNumberText: rider.documents?.licenseNumberText || '',
+                    rcNumber: rider.documents?.rcNumber || ''
+                }
             }
         });
 
@@ -306,7 +331,8 @@ export const verifyOTPAndDeliver = async (req, res) => {
 // Get rider profile
 export const getRiderProfile = async (req, res) => {
     try {
-        const rider = await Rider.findById(req.user.id);
+        // Optimize: Exclude heavy binary files
+        const rider = await Rider.findById(req.user.id).select('-documents.selfiePhoto -documents.Aadhar -documents.PanCardDetails -documents.licenseNumber -documents.Rcnumber -profilePhoto');
         if (!rider) {
             return res.status(404).json({ message: "Rider not found" });
         }
@@ -323,9 +349,21 @@ export const getRiderProfile = async (req, res) => {
                 isAvailable: rider.isAvailable,
                 totalDeliveries: rider.totalDeliveries,
                 createdAt: rider.createdAt,
-                profilePhoto: rider.profilePhoto ? `/api/rider/profile/photo/${rider._id}` : null,
+                profilePhoto: `/api/rider/profile/photo/${rider._id}`,
                 vehicleType: rider.documents?.vehicleType || 'Not specified',
-                role: rider.role
+                role: rider.role,
+                documents: {
+                    selfiePhoto: `/api/rider/documents/selfiePhoto/${rider._id}`,
+                    Aadhar: `/api/rider/documents/Aadhar/${rider._id}`,
+                    PanCardDetails: `/api/rider/documents/PanCardDetails/${rider._id}`,
+                    licenseNumber: `/api/rider/documents/licenseNumber/${rider._id}`,
+                    Rcnumber: `/api/rider/documents/Rcnumber/${rider._id}`,
+                    // Include document numbers/details
+                    aadharNumber: rider.documents?.aadharNumber || '',
+                    panNumber: rider.documents?.panNumber || '',
+                    licenseNumberText: rider.documents?.licenseNumberText || '',
+                    rcNumber: rider.documents?.rcNumber || ''
+                }
             }
         });
     } catch (error) {
@@ -378,17 +416,18 @@ export const getProfilePhoto = async (req, res) => {
 // Get rider documents (images)
 export const getRiderDocumentImages = async (req, res) => {
     try {
-        const rider = await Rider.findById(req.user.id).select('documents');
+        // Optimize: We don't need to fetch the actual images to generate URLs
+        const rider = await Rider.findById(req.user.id).select('_id');
         if (!rider) {
             return res.status(404).json({ message: "Rider not found" });
         }
 
         const documents = {
-            selfiePhoto: rider.documents?.selfiePhoto ? `/api/rider/documents/selfiePhoto/${rider._id}` : null,
-            Aadhar: rider.documents?.Aadhar ? `/api/rider/documents/Aadhar/${rider._id}` : null,
-            PanCardDetails: rider.documents?.PanCardDetails ? `/api/rider/documents/PanCardDetails/${rider._id}` : null,
-            licenseNumber: rider.documents?.licenseNumber ? `/api/rider/documents/licenseNumber/${rider._id}` : null,
-            Rcnumber: rider.documents?.Rcnumber ? `/api/rider/documents/Rcnumber/${rider._id}` : null
+            selfiePhoto: `/api/rider/documents/selfiePhoto/${rider._id}`,
+            Aadhar: `/api/rider/documents/Aadhar/${rider._id}`,
+            PanCardDetails: `/api/rider/documents/PanCardDetails/${rider._id}`,
+            licenseNumber: `/api/rider/documents/licenseNumber/${rider._id}`,
+            Rcnumber: `/api/rider/documents/Rcnumber/${rider._id}`
         };
 
         res.json({
@@ -440,7 +479,8 @@ export const uploadRiderDocuments = async (req, res) => {
 export const getDocumentImage = async (req, res) => {
     try {
         const { docType, id } = req.params;
-        const rider = await Rider.findById(id).select('documents');
+        // Optimize: Select ONLY the specific document requested
+        const rider = await Rider.findById(id).select(`documents.${docType}`);
 
         if (!rider || !rider.documents?.[docType]) {
             return res.status(404).json({ message: "Document not found" });
@@ -566,20 +606,21 @@ export const getRiderEarnings = async (req, res) => {
 // Get rider documents status
 export const getRiderDocuments = async (req, res) => {
     try {
-        const rider = await Rider.findById(req.user.id).select('documents name phone email Location vehicleType createdAt totalDeliveries');
+        // Optimize: Select only text fields, exclude binary images
+        const rider = await Rider.findById(req.user.id).select('name phone email Location createdAt totalDeliveries documents.vehicleType documents.aadharNumber documents.panNumber documents.licenseNumberText documents.rcNumber');
         if (!rider) {
             return res.status(404).json({ message: "Rider not found" });
         }
 
         const documents = {
-            selfiePhoto: !!rider.documents?.selfiePhoto,
-            Aadhar: !!rider.documents?.Aadhar,
+            selfiePhoto: `/api/rider/documents/selfiePhoto/${rider._id}`,
+            Aadhar: `/api/rider/documents/Aadhar/${rider._id}`,
             aadharNumber: rider.documents?.aadharNumber || '',
-            PanCardDetails: !!rider.documents?.PanCardDetails,
+            PanCardDetails: `/api/rider/documents/PanCardDetails/${rider._id}`,
             panNumber: rider.documents?.panNumber || '',
-            licenseNumber: !!rider.documents?.licenseNumber,
+            licenseNumber: `/api/rider/documents/licenseNumber/${rider._id}`,
             licenseNumberText: rider.documents?.licenseNumberText || '',
-            Rcnumber: !!rider.documents?.Rcnumber,
+            Rcnumber: `/api/rider/documents/Rcnumber/${rider._id}`,
             rcNumber: rider.documents?.rcNumber || ''
         };
 
@@ -593,7 +634,8 @@ export const getRiderDocuments = async (req, res) => {
                 Location: rider.Location,
                 vehicleType: rider.documents?.vehicleType,
                 createdAt: rider.createdAt,
-                totalDeliveries: rider.totalDeliveries || 0
+                totalDeliveries: rider.totalDeliveries || 0,
+                documents // Include documents in rider object as well
             },
             documents
         });

@@ -55,6 +55,7 @@
             border-radius: 50%;
             border: 2px solid white;
             object-fit: cover;
+            background-color: #ddd;
         }
 
         .logout-btn {
@@ -198,6 +199,7 @@
             object-fit: cover;
             margin: 0 auto;
             display: block;
+            background-color: #f0f0f0;
         }
 
         .profile-info h3 {
@@ -596,39 +598,6 @@
                         <span class="status-badge" id="docStatus">Loading...</span>
                     </div>
 
-                    <!-- Upload Documents Form -->
-                    <div style="background: #f8f9fa; padding: 20px; border-radius: 8px; margin-bottom: 30px;">
-                        <h3>Upload/Update Documents</h3>
-                        <form id="uploadDocumentsForm" enctype="multipart/form-data" onsubmit="uploadDocuments(event)">
-                            <div
-                                style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 15px;">
-                                <div class="form-group">
-                                    <label>Selfie with ID</label>
-                                    <input type="file" id="selfiePhoto" name="selfiePhoto" accept="image/*">
-                                </div>
-                                <div class="form-group">
-                                    <label>Aadhar Card</label>
-                                    <input type="file" id="Aadhar" name="Aadhar" accept="image/*">
-                                </div>
-                                <div class="form-group">
-                                    <label>PAN Card</label>
-                                    <input type="file" id="PanCardDetails" name="PanCardDetails" accept="image/*">
-                                </div>
-                                <div class="form-group">
-                                    <label>Driving License</label>
-                                    <input type="file" id="licenseNumber" name="licenseNumber" accept="image/*">
-                                </div>
-                                <div class="form-group">
-                                    <label>RC Book</label>
-                                    <input type="file" id="Rcnumber" name="Rcnumber" accept="image/*">
-                                </div>
-                            </div>
-                            <button type="submit" class="btn btn-primary" style="margin-top: 15px;">Upload
-                                Documents</button>
-                        </form>
-                        <div id="uploadMessage"></div>
-                    </div>
-
                     <div id="documentsContent">
                         <div class="loading">Loading documents...</div>
                     </div>
@@ -680,10 +649,28 @@
 
         // Initialize dashboard
         window.onload = function () {
+            if (!currentToken) {
+                window.location.href = '/';
+                return;
+            }
             loadRiderProfile();
             loadDashboardStats();
             updateCurrentDate();
         };
+
+        async function setProtectedImage(imgEl, url) {
+            if (!url || !imgEl) return;
+            try {
+                const response = await fetch(url, {
+                    headers: { 'Authorization': `Bearer ${currentToken}` }
+                });
+                if (!response.ok) return;
+                const blob = await response.blob();
+                imgEl.src = URL.createObjectURL(blob);
+            } catch (error) {
+                console.error('Error loading image:', error);
+            }
+        }
 
         function updateCurrentDate() {
             const now = new Date();
@@ -736,9 +723,13 @@
                     logout();
                 } else {
                     console.error('Failed to load profile:', response.status);
+                    document.getElementById('riderName').textContent = 'Error loading profile';
+                    document.getElementById('verificationStatus').textContent = 'Error';
+                    document.getElementById('verificationStatus').className = 'status-badge status-rejected';
                 }
             } catch (error) {
                 console.error('Error loading profile:', error);
+                document.getElementById('riderName').textContent = 'Network Error';
             }
         }
 
@@ -748,7 +739,7 @@
             // Header
             document.getElementById('riderName').textContent = riderData.name || 'Rider';
             if (riderData.profilePhoto) {
-                document.getElementById('headerAvatar').src = riderData.profilePhoto;
+                setProtectedImage(document.getElementById('headerAvatar'), riderData.profilePhoto);
             }
 
             // Profile section
@@ -761,7 +752,7 @@
             document.getElementById('totalDeliveries').textContent = riderData.totalDeliveries || 0;
 
             if (riderData.profilePhoto) {
-                document.getElementById('profileAvatar').src = riderData.profilePhoto;
+                setProtectedImage(document.getElementById('profileAvatar'), riderData.profilePhoto);
             }
 
             // Status badge
@@ -806,8 +797,8 @@
                 });
 
                 if (response.ok) {
-                    const orders = await response.json();
-                    displayOrders(orders);
+                    const data = await response.json();
+                    displayOrders(data.orders || []);
                 }
             } catch (error) {
                 content.innerHTML = '<div class="message error">Error loading orders</div>';
@@ -841,11 +832,11 @@
                 html += `
                     <tr>
                         <td>#${order._id.slice(-6)}</td>
-                        <td>${order.customerName}</td>
-                        <td>${order.pickupLocation}</td>
-                        <td>${order.deliveryLocation}</td>
+                        <td>${order.customerName || 'Customer'}</td>
+                        <td>${order.pickupAddress || order.pickupLocation}</td>
+                        <td>${order.deliveryAddress || order.deliveryLocation}</td>
                         <td><span class="order-status ${statusClass}">${order.status}</span></td>
-                        <td>₹${order.earnings || 0}</td>
+                        <td>₹${order.earnings || 50}</td>
                         <td>${new Date(order.createdAt).toLocaleDateString()}</td>
                     </tr>
                 `;
@@ -938,11 +929,11 @@
                 const uploaded = documents[doc.key];
                 html += `
                     <div style="border: 1px solid #ddd; border-radius: 8px; padding: 15px; text-align: center; background: ${uploaded ? '#f8fff8' : '#fff8f8'};">
-                        <h4>${doc.label}</h4>
+                        <h4 style="margin-bottom:10px;">${doc.label}</h4>
                         ${uploaded ?
                         '<span style="color: var(--success); font-weight: bold;">✓ Uploaded</span>' :
                         '<span style="color: var(--danger); font-weight: bold;">✗ Not Uploaded</span>'}
-                        ${uploaded ? `<br><img src="/api/rider/documents/${doc.key}/${riderData.id}" alt="${doc.label}" style="max-width: 100%; max-height: 150px; margin-top: 10px; border-radius: 4px;">` : ''}
+                        ${uploaded ? `<br><img data-protected-src="/api/rider/documents/${doc.key}/${rider.id}" alt="${doc.label}" style="max-width: 100%; max-height: 150px; margin-top: 10px; border-radius: 4px; object-fit: contain;">` : ''}
                         ${doc.number && documents[doc.number] ? `<br><small><strong>${doc.label} Number:</strong> ${documents[doc.number]}</small>` : ''}
                     </div>
                 `;
@@ -950,12 +941,21 @@
 
             html += '</div>';
             document.getElementById('documentsContent').innerHTML = html;
+            loadProtectedImages();
 
             // Update status
             const allUploaded = docTypes.every(doc => documents[doc.key]);
             const statusEl = document.getElementById('docStatus');
             statusEl.textContent = allUploaded ? 'Complete' : 'Incomplete';
             statusEl.className = 'status-badge status-' + (allUploaded ? 'approved' : 'pending');
+        }
+
+        function loadProtectedImages() {
+            const images = document.querySelectorAll('img[data-protected-src]');
+            images.forEach(img => {
+                const url = img.getAttribute('data-protected-src');
+                setProtectedImage(img, url);
+            });
         }
 
         function loadSettings() {
@@ -1097,9 +1097,10 @@
 
         function logout() {
             localStorage.removeItem('riderToken');
-            window.location.href = 'index.html';
+            window.location.href = '/';
         }
     </script>
 </body>
 
 </html>
+

@@ -13,7 +13,8 @@ export const authenticateToken = async (req, res, next) => {
         }
 
         const user = jwt.verify(token, jwtConfig.secret);
-        req.user = user;
+        // Support legacy tokens that store only the user id as a string
+        req.user = typeof user === 'string' ? { id: user } : user;
         next();
     } catch (error) {
         return res.status(403).json({ message: 'Invalid or expired token' });

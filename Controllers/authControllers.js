@@ -134,7 +134,7 @@ const verifyOTP = async (req, res) => {
             if (existingUser.isProfileComplete) {
                 // Profile complete - generate token and login
                 const token = generateToken({
-                    userId: existingUser._id,
+                    userId: String(existingUser._id),
                     role: existingUser.role
                 });
 
@@ -286,7 +286,7 @@ const completeProfile = async (req, res) => {
 
         // Generate JWT token
         const token = generateToken({
-            userId: user._id,
+            userId: String(user._id),
             role: user.role
         });
 

@@ -21,7 +21,7 @@ export const loginAdmin = async (req, res) => {
         res.json({
             success: true,
             message: "Login successful",
-            token: jwt.sign({ id: admin._id, role: 'admin' }, jwtConfig.secret, {
+            token: jwt.sign({ id: String(admin._id), role: 'admin' }, jwtConfig.secret, {
                 expiresIn: jwtConfig.expiresIn,
                 algorithm: jwtConfig.algorithm
             }),
@@ -92,9 +92,29 @@ export const getAllRiders = async (req, res) => {
 export const getRiderDetails = async (req, res) => {
     try {
         const { riderId } = req.params;
-        const rider = await Rider.findById(riderId).select('-password');
+        // IMPORTANT: Exclude all large binary fields to prevent fetching huge data.
+        // We will construct URLs for the frontend to fetch images individually.
+        const rider = await Rider.findById(riderId).select('-password -profilePhoto -documents.selfiePhoto -documents.Aadhar -documents.PanCardDetails -documents.licenseNumber -documents.Rcnumber');
         if (!rider) return res.status(404).json({ message: "Rider not found" });
-        res.json({ success: true, rider });
+
+        // Create a plain object to modify before sending
+        const riderObject = rider.toObject();
+
+        // Add URLs for the frontend to use in <img> tags
+        riderObject.profilePhotoUrl = `/api/rider/profile/photo/${rider._id}`;
+        if (riderObject.documents) {
+            riderObject.documents.selfiePhotoUrl = `/api/rider/documents/selfiePhoto/${rider._id}`;
+            riderObject.documents.AadharUrl = `/api/rider/documents/Aadhar/${rider._id}`;
+            riderObject.documents.PanCardDetailsUrl = `/api/rider/documents/PanCardDetails/${rider._id}`;
+            riderObject.documents.licenseNumberUrl = `/api/rider/documents/licenseNumber/${rider._id}`;
+            riderObject.documents.RcnumberUrl = `/api/rider/documents/Rcnumber/${rider._id}`;
+        }
+
+        res.json({
+            success: true,
+            // Send the modified object with URLs, not the original Mongoose doc with binary data
+            rider: riderObject
+        });
     } catch (error) {
         res.status(500).json({ message: error.message });
     }

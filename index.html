@@ -540,11 +540,10 @@
                     btn.disabled = false;
                 }
             } catch (error) {
-                // Mock success for demonstration if API is not yet built
-                messageDiv.innerHTML = `<div class="message success">Application Submitted (Demo Mode)</div>`;
+                console.error('Error:', error);
+                messageDiv.innerHTML = `<div class="message error">Network error. Please try again.</div>`;
                 btn.innerText = "Submit My Application";
                 btn.disabled = false;
-                setTimeout(() => { switchTab(null, 'dashboard'); }, 1500);
             }
         }
 
@@ -568,7 +567,7 @@
                     messageDiv.innerHTML = `<div class="message success">${result.message}</div>`;
 
                     setTimeout(() => {
-                        window.location.href = 'rider-dashboard.html';
+                        window.location.href = '/riderDashboard';
                     }, 1000);
                 } else {
                     messageDiv.innerHTML = `<div class="message error">${result.message}</div>`;
@@ -582,7 +581,7 @@
             const token = localStorage.getItem('riderToken');
             if (token) {
                 // Optionally redirect to dashboard if token exists
-                // window.location.href = 'rider-dashboard.html';
+                // window.location.href = '/riderDashboard';
             }
         };
     </script>

@@ -35,21 +35,24 @@ router.post('/register', upload.fields([
 
 router.post('/login', loginRider);
 
-// Protected routes
+// Protected routes (token required)
 router.use(authenticateToken);
-router.use(authenticateRider);
 
 router.get('/profile', getRiderProfile);
 router.put('/profile', updateRiderProfile);
 router.post('/profile/photo', upload.single('profilePhoto'), uploadProfilePhoto);
 router.get('/profile/photo/:id', getProfilePhoto);
-router.get('/dashboard-stats', getDashboardStats);
-router.get('/orders', getMyOrders);
-router.get('/earnings', getRiderEarnings);
 router.get('/documents', getRiderDocuments);
 router.get('/documents/images', getRiderDocumentImages);
 router.post('/documents/upload', upload.any(), uploadRiderDocuments);
 router.get('/documents/:docType/:id', getDocumentImage);
+
+// Approved rider routes only
+router.use(authenticateRider);
+
+router.get('/dashboard-stats', getDashboardStats);
+router.get('/orders', getMyOrders);
+router.get('/earnings', getRiderEarnings);
 router.put('/pickup/:orderId', pickUpOrder);
 router.put('/start-delivery/:orderId', startDelivery);
 router.put('/deliver/:orderId', verifyOTPAndDeliver);
