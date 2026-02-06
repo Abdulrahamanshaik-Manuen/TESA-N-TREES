@@ -437,14 +437,17 @@
                 <form id="loginForm" onsubmit="handleLogin(event)">
                     <div class="form-group" style="max-width: 400px; margin: 0 auto;">
                         <label>Phone Number</label>
-                        <input type="tel" name="phone" placeholder="Enter your phone number" required>
+                        <input type="tel" name="phone" id="loginPhone" placeholder="Enter your phone number" required>
                     </div>
-                    <div class="form-group" style="max-width: 400px; margin: 0 auto;">
-                        <label>Password</label>
-                        <input type="password" name="password" placeholder="Enter your password" required>
+
+                    <div id="otpGroup" class="form-group" style="max-width: 400px; margin: 0 auto; display: none;">
+                        <label>Enter OTP (Check Console)</label>
+                        <input type="text" name="otp" id="loginOtp" placeholder="Enter 6-digit OTP">
                     </div>
+
                     <div style="max-width: 400px; margin: 0 auto;">
-                        <button type="submit">Login</button>
+                        <button type="button" id="sendOtpBtn" onclick="sendOtp()">Send OTP</button>
+                        <button type="submit" id="loginBtn" style="display: none;">Verify & Login</button>
                     </div>
                 </form>
                 <div id="loginMessage"></div>
@@ -547,17 +550,62 @@
             }
         }
 
-        async function handleLogin(e) {
-            e.preventDefault();
-            const formData = new FormData(e.target);
-            const data = Object.fromEntries(formData);
+        async function sendOtp() {
+            const phone = document.getElementById('loginPhone').value;
             const messageDiv = document.getElementById('loginMessage');
+            const sendBtn = document.getElementById('sendOtpBtn');
+
+            if (!phone) {
+                messageDiv.innerHTML = `<div class="message error">Please enter phone number</div>`;
+                return;
+            }
+
+            sendBtn.innerText = "Sending...";
+            sendBtn.disabled = true;
 
             try {
                 const response = await fetch('/api/rider/login', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(data)
+                    body: JSON.stringify({ phone, action: 'send_otp' })
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    messageDiv.innerHTML = `<div class="message success">OTP sent! Check console.</div>`;
+                    document.getElementById('otpGroup').style.display = 'block';
+                    document.getElementById('sendOtpBtn').style.display = 'none';
+                    document.getElementById('loginBtn').style.display = 'block';
+                    document.getElementById('loginPhone').readOnly = true;
+                } else {
+                    messageDiv.innerHTML = `<div class="message error">${result.message}</div>`;
+                    sendBtn.innerText = "Send OTP";
+                    sendBtn.disabled = false;
+                }
+            } catch (error) {
+                messageDiv.innerHTML = `<div class="message error">Network error</div>`;
+                sendBtn.innerText = "Send OTP";
+                sendBtn.disabled = false;
+            }
+        }
+
+        async function handleLogin(e) {
+            e.preventDefault();
+            const phone = document.getElementById('loginPhone').value;
+            const otp = document.getElementById('loginOtp').value;
+            const messageDiv = document.getElementById('loginMessage');
+
+            if (!otp) {
+                messageDiv.innerHTML = `<div class="message error">Please enter OTP</div>`;
+                return;
+            }
+
+            try {
+                const response = await fetch('/api/rider/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ phone, otp })
                 });
 
                 const result = await response.json();

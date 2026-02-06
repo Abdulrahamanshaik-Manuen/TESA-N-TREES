@@ -1,7 +1,7 @@
 // Authentication Controller
 
 import User from '../models/customer.js'; // Using customer model as User
-import OTP from '../models/order.js'; // Using order model as OTP (temporary)
+import OTP from '../models/otp.js'; // Using dedicated OTP model
 import { generateCustomOTP as generateOTP } from '../utils/otpGenerator.js';
 import { generateToken } from '../utils/generateToken.js';
 import otpConfig from '../config/otp.js';
@@ -27,17 +27,16 @@ const sendOTP = async (req, res) => {
         await OTP.deleteMany({ mobile });
 
         // Save new OTP to database
-        const otpDoc = await OTP.create({
+        await OTP.create({
             mobile,
-            otp,
-            expiresAt: new Date(Date.now() + otpConfig.expiryMinutes * 60 * 1000)
+            otp
         });
 
         // TODO: Send OTP via SMS (Twilio integration)
         // For now, just log to console for development
         console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
         console.log(`📱 OTP for ${mobile}: ${otp}`);
-        console.log(`⏰ Expires at: ${otpDoc.expiresAt}`);
+        console.log(`⏳ Expires in: 10 minutes`);
         console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
         return res.status(200).json({
@@ -82,43 +81,20 @@ const verifyOTP = async (req, res) => {
         }
 
         // Find OTP in database
-        const otpDoc = await OTP.findOne({ mobile }).sort({ createdAt: -1 });
+        const otpDoc = await OTP.findOne({ mobile });
 
         if (!otpDoc) {
             return res.status(400).json({
                 success: false,
-                message: 'OTP not found. Please request a new OTP.'
-            });
-        }
-
-        // Check if OTP is expired
-        if (otpDoc.isExpired()) {
-            await OTP.deleteOne({ _id: otpDoc._id });
-            return res.status(400).json({
-                success: false,
-                message: 'OTP has expired. Please request a new OTP.'
+                message: 'OTP expired or invalid. Please request a new OTP.'
             });
         }
 
         // Check if OTP matches
         if (otpDoc.otp !== otp) {
-            // Increment attempts
-            otpDoc.attempts += 1;
-            await otpDoc.save();
-
-            // Block after max failed attempts
-            if (otpDoc.attempts >= otpConfig.maxAttempts) {
-                await OTP.deleteOne({ _id: otpDoc._id });
-                return res.status(429).json({
-                    success: false,
-                    message: 'Too many failed attempts. Please request a new OTP.'
-                });
-            }
-
             return res.status(400).json({
                 success: false,
-                message: 'Invalid OTP. Please try again.',
-                attemptsRemaining: otpConfig.maxAttempts - otpDoc.attempts
+                message: 'Invalid OTP. Please try again.'
             });
         }
 
@@ -215,7 +191,7 @@ const completeProfile = async (req, res) => {
         }
 
         // Check if OTP was verified for this mobile
-        const otpDoc = await OTP.findOne({ mobile, verified: true }).sort({ createdAt: -1 });
+        const otpDoc = await OTP.findOne({ mobile, verified: true });
 
         if (!otpDoc) {
             return res.status(400).json({
@@ -224,15 +200,6 @@ const completeProfile = async (req, res) => {
             });
         }
 
-        // Check if OTP is still valid (within 10 minutes of verification)
-        const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000);
-        if (otpDoc.createdAt < tenMinutesAgo) {
-            await OTP.deleteOne({ _id: otpDoc._id });
-            return res.status(400).json({
-                success: false,
-                message: 'OTP verification expired. Please request a new OTP.'
-            });
-        }
 
         // Validate required fields
         if (!name || !email || !address || !role) {

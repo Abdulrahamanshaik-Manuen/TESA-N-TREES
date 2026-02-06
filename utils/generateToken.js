@@ -22,3 +22,4 @@ const decodeToken = (token) => {
 
 export { generateToken, verifyToken, decodeToken };
 export default generateToken;
+

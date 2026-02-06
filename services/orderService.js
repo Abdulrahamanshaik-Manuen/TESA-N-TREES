@@ -1,17 +1,35 @@
 import Order from "../models/order.js";
 
+// Generate a unique, friendly order ID. e.g., TNT-A1B2C3D4
+const generateOrderId = () => {
+    const chars = '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    let result = '';
+    for (let i = 0; i < 8; i++) {
+        result += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return result;
+};
+
 /*
   CUSTOMER → CREATE ORDER
  */
 export const createOrderService = async (customerId, orderData) => {
     const order = await Order.create({
+        orderId: `TNT-${generateOrderId()}`, // Add a custom, user-friendly order ID
         customer: customerId,
         items: orderData.items,
         totalAmount: orderData.totalAmount,
         pickupLocation: orderData.pickupLocation,
         dropLocation: orderData.dropLocation,
         status: "pending",
-        rider: null
+        rider: null,
+        // Initialize an audit trail for the order
+        history: [{
+            status: 'pending',
+            timestamp: new Date(),
+            updatedBy: customerId,
+            updatedByModel: 'Customer'
+        }]
     })
 
     return order
@@ -53,6 +71,15 @@ export const acceptOrderService = async (orderId, riderId) => {
 
     order.rider = riderId
     order.status = "accepted"
+    order.acceptedAt = new Date(); // Add timestamp for acceptance
+
+    // Add to history
+    order.history.push({
+        status: 'accepted',
+        timestamp: order.acceptedAt,
+        updatedBy: riderId,
+        updatedByModel: 'Rider'
+    });
     await order.save()
 
     return order
@@ -64,9 +91,10 @@ export const acceptOrderService = async (orderId, riderId) => {
 export const updateOrderStatusService = async (
     orderId,
     riderId,
-    status
+    status,
+    timestampField // e.g., 'pickedUpAt'
 ) => {
-    const allowedStatuses = ["picked", "delivered"]
+    const allowedStatuses = ["picked_up", "on_the_way", "delivered"]; // 'picked' in original is inconsistent with controller
 
     if (!allowedStatuses.includes(status)) {
         throw new Error("Invalid order status")
@@ -81,7 +109,20 @@ export const updateOrderStatusService = async (
         throw new Error("Order not found or unauthorized")
     }
 
-    order.status = status
+    const now = new Date();
+    order.status = status;
+    if (timestampField) {
+        order[timestampField] = now;
+    }
+
+    // Add to history
+    order.history.push({
+        status: status,
+        timestamp: now,
+        updatedBy: riderId,
+        updatedByModel: 'Rider'
+    });
+
     await order.save()
 
     return order
@@ -99,14 +140,24 @@ export const getAllOrdersService = async () => {
 
 //   ADMIN / MANAGER → CANCEL ORDER
 
-export const cancelOrderService = async (orderId) => {
+export const cancelOrderService = async (orderId, cancellerId, cancellerModel = 'Admin') => {
     const order = await Order.findById(orderId)
 
     if (!order) {
         throw new Error("Order not found")
     }
 
-    order.status = "cancelled"
+    const now = new Date();
+    order.status = "cancelled";
+    order.cancelledAt = now; // Add timestamp for cancellation
+
+    // Add to history
+    order.history.push({
+        status: 'cancelled',
+        timestamp: now,
+        updatedBy: cancellerId,
+        updatedByModel: cancellerModel
+    });
     await order.save()
 
     return order

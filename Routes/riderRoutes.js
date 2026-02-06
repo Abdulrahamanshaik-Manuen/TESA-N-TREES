@@ -5,6 +5,8 @@ import {
     registerRider,
     loginRider,
     getMyOrders,
+    getAvailableOrders,
+    acceptOrder,
     pickUpOrder,
     startDelivery,
     verifyOTPAndDeliver,
@@ -17,7 +19,8 @@ import {
     getRiderDocuments,
     getRiderDocumentImages,
     getDocumentImage,
-    uploadRiderDocuments
+    uploadRiderDocuments,
+    seedRiderHistory
 } from '../Controllers/riderControllers.js';
 import { authenticateToken, authenticateRider } from '../Middlewares/authMiddleware.js';
 
@@ -52,9 +55,12 @@ router.use(authenticateRider);
 
 router.get('/dashboard-stats', getDashboardStats);
 router.get('/orders', getMyOrders);
+router.get('/available-orders', getAvailableOrders);
+router.put('/accept/:orderId', acceptOrder);
 router.get('/earnings', getRiderEarnings);
 router.put('/pickup/:orderId', pickUpOrder);
 router.put('/start-delivery/:orderId', startDelivery);
 router.put('/deliver/:orderId', verifyOTPAndDeliver);
+router.post('/seed-history', seedRiderHistory);
 
 export default router;

@@ -1,6 +1,9 @@
+import mongoose from 'mongoose';
 import bcrypt from 'bcrypt';
 import Rider from '../models/rider.js';
 import Order from '../models/order.js';
+import '../models/customer.js';
+import OTP from '../models/otp.js';
 import generateOTP from '../utils/otpGenerator.js';
 import jwt from 'jsonwebtoken';
 import jwtConfig from '../config/jwt.js';
@@ -69,23 +72,147 @@ export const registerRider = async (req, res) => {
     }
 };
 
+// =========================
+// SEED RIDER HISTORY (DEV TOOL)
+// POST /api/rider/seed-history
+// =========================
+export const seedRiderHistory = async (req, res) => {
+    try {
+        const riderId = req.rider._id;
+
+        const generateOrderId = () => {
+            const chars = '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+            let result = '';
+            for (let i = 0; i < 8; i++) {
+                result += chars.charAt(Math.floor(Math.random() * chars.length));
+            }
+            return result;
+        };
+
+        // Try to find a random customer to assign orders to
+        const customer = await mongoose.model('User').findOne();
+        const customerId = customer ? customer._id : null;
+
+        const now = new Date();
+        const yesterday = new Date(now);
+        yesterday.setDate(yesterday.getDate() - 1);
+
+        const dummyOrders = [
+            {
+                status: 'delivered',
+                items: [{ name: 'Masala Chai', quantity: 2, price: 20 }, { name: 'Bun Maska', quantity: 1, price: 30 }],
+                totalAmount: 70,
+                pickupLocation: 'Tea Stall 1',
+                dropLocation: 'Office Complex A',
+                createdAt: yesterday,
+                deliveredAt: new Date(yesterday.getTime() + 30 * 60000) // 30 mins later
+            },
+            {
+                status: 'delivered',
+                items: [{ name: 'Cold Coffee', quantity: 1, price: 80 }],
+                totalAmount: 80,
+                pickupLocation: 'Cafe Central',
+                dropLocation: 'Residential Tower B',
+                createdAt: yesterday,
+                deliveredAt: new Date(yesterday.getTime() + 45 * 60000)
+            }
+        ];
+
+        const createdOrders = [];
+
+        for (const data of dummyOrders) {
+            const order = await Order.create({
+                orderId: `TNT-${generateOrderId()}`,
+                customer: customerId,
+                items: data.items,
+                totalAmount: data.totalAmount,
+                pickupLocation: data.pickupLocation,
+                dropLocation: data.dropLocation,
+                status: data.status,
+                rider: riderId,
+                createdAt: data.createdAt,
+                acceptedAt: data.createdAt,
+                pickedUpAt: data.createdAt,
+                onTheWayAt: data.createdAt,
+                deliveredAt: data.deliveredAt,
+                history: [
+                    { status: 'pending', timestamp: data.createdAt, updatedByModel: 'System' },
+                    { status: 'accepted', timestamp: data.createdAt, updatedBy: riderId, updatedByModel: 'Rider' },
+                    { status: 'delivered', timestamp: data.deliveredAt, updatedBy: riderId, updatedByModel: 'Rider' }
+                ]
+            });
+            createdOrders.push(order);
+        }
+
+        res.json({
+            success: true,
+            message: `Successfully seeded ${createdOrders.length} orders for rider`,
+            orders: createdOrders
+        });
+
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
 export const loginRider = async (req, res) => {
     try {
-        const { phone, password } = req.body;
+        const { phone, password, otp, action } = req.body;
 
-        if (!phone || !password) {
-            return res.status(400).json({ message: "Phone and password required" });
+        // 1. Handle Send OTP Request
+        if (action === 'send_otp') {
+            if (!phone) return res.status(400).json({ message: "Phone number required" });
+
+            const rider = await Rider.findOne({ phone });
+            if (!rider) return res.status(404).json({ message: "Rider not found" });
+
+            const generatedOtp = generateOTP();
+
+            // Delete existing OTPs to prevent duplicate key errors
+            await OTP.deleteMany({ mobile: phone });
+
+            // Store in dedicated OTP collection
+            await OTP.create({
+                mobile: phone,
+                otp: generatedOtp
+            });
+
+            console.log(`--------------------------------`);
+            console.log(`🔐 LOGIN OTP for ${phone}: ${generatedOtp}`);
+            console.log(`⏳ Expires in: 10 minutes`);
+            console.log(`--------------------------------`);
+
+            return res.json({ success: true, message: "OTP sent to console" });
         }
 
-        // Optimize: Exclude heavy binary files (images) to speed up login
-        const rider = await Rider.findOne({ phone }).select('-documents.selfiePhoto -documents.Aadhar -documents.PanCardDetails -documents.licenseNumber -documents.Rcnumber -profilePhoto');
+        let rider;
+
+        // 2. Handle Login with OTP
+        if (otp) {
+            if (!phone) return res.status(400).json({ message: "Phone number required" });
+
+            // Find OTP in dedicated collection
+            const otpDoc = await OTP.findOne({ mobile: phone, otp });
+            if (!otpDoc) return res.status(400).json({ message: "Invalid or expired OTP" });
+
+            rider = await Rider.findOne({ phone }).select('-documents.selfiePhoto -documents.Aadhar -documents.PanCardDetails -documents.licenseNumber -documents.Rcnumber -profilePhoto');
+
+            // Clean up OTP
+            await OTP.deleteOne({ _id: otpDoc._id });
+        }
+        // 3. Handle Login with Password (Legacy/Fallback)
+        else if (password) {
+            rider = await Rider.findOne({ phone }).select('-documents.selfiePhoto -documents.Aadhar -documents.PanCardDetails -documents.licenseNumber -documents.Rcnumber -profilePhoto');
+            if (rider) {
+                const isMatch = await bcrypt.compare(password, rider.password);
+                if (!isMatch) return res.status(401).json({ message: "Invalid credentials" });
+            }
+        } else {
+            return res.status(400).json({ message: "Phone and OTP/Password required" });
+        }
+
         if (!rider) {
             return res.status(404).json({ message: "Rider not found" });
-        }
-
-        const isMatch = await bcrypt.compare(password, rider.password);
-        if (!isMatch) {
-            return res.status(401).json({ message: "Invalid credentials" });
         }
 
         res.json({
@@ -247,6 +374,64 @@ export const getMyOrders = async (req, res) => {
     }
 };
 // =========================
+// GET AVAILABLE ORDERS
+// GET /api/rider/available-orders
+// =========================
+export const getAvailableOrders = async (req, res) => {
+    try {
+        // Find orders that are pending and have no rider assigned
+        const orders = await Order.find({ status: "pending", rider: null })
+            .sort({ createdAt: 1 }); // Oldest first
+
+        res.json({
+            success: true,
+            count: orders.length,
+            orders
+        });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+// =========================
+// ACCEPT ORDER
+// PUT /api/rider/accept/:orderId
+// =========================
+export const acceptOrder = async (req, res) => {
+    try {
+        const { orderId } = req.params;
+        const order = await Order.findOne({ _id: orderId, status: "pending", rider: null });
+
+        if (!order) {
+            return res.status(404).json({ message: "Order not available or already accepted" });
+        }
+
+        order.rider = req.rider._id;
+        order.status = "accepted";
+        order.acceptedAt = new Date();
+
+        // Generate 4-digit Delivery OTP
+        order.deliveryOTP = Math.floor(1000 + Math.random() * 9000).toString();
+
+        // Add to history
+        order.history = order.history || [];
+        order.history.push({
+            status: 'accepted',
+            timestamp: order.acceptedAt,
+            updatedBy: req.rider._id,
+            updatedByModel: 'Rider'
+        });
+        await order.save();
+
+        res.json({
+            success: true,
+            message: "Order accepted successfully",
+            order
+        });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+// =========================
 // PICK UP ORDER
 // PUT /api/rider/pickup/:orderId
 // =========================
@@ -260,7 +445,17 @@ export const pickUpOrder = async (req, res) => {
         }
 
         order.status = "picked_up";
+        order.pickedUpAt = new Date();
         order.rider = req.rider._id;
+
+        // Add to history
+        order.history = order.history || [];
+        order.history.push({
+            status: 'picked_up',
+            timestamp: order.pickedUpAt,
+            updatedBy: req.rider._id,
+            updatedByModel: 'Rider'
+        });
         await order.save();
 
         res.json({
@@ -286,6 +481,16 @@ export const startDelivery = async (req, res) => {
         }
 
         order.status = "on_the_way";
+        order.onTheWayAt = new Date();
+
+        // Add to history
+        order.history = order.history || [];
+        order.history.push({
+            status: 'on_the_way',
+            timestamp: order.onTheWayAt,
+            updatedBy: req.rider._id,
+            updatedByModel: 'Rider'
+        });
         await order.save();
 
         res.json({
@@ -316,6 +521,17 @@ export const verifyOTPAndDeliver = async (req, res) => {
         }
 
         order.status = "delivered";
+        order.deliveredAt = new Date();
+        order.deliveryOTP = undefined; // Clear OTP after successful delivery
+
+        // Add to history
+        order.history = order.history || [];
+        order.history.push({
+            status: 'delivered',
+            timestamp: order.deliveredAt,
+            updatedBy: req.rider._id,
+            updatedByModel: 'Rider'
+        });
         await order.save();
 
         res.json({
@@ -643,5 +859,3 @@ export const getRiderDocuments = async (req, res) => {
         res.status(500).json({ message: error.message });
     }
 };
-
-
