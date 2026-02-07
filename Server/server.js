@@ -1,4 +1,4 @@
-import dotenv from 'dotenv';
+import '../config/env.js';
 import express from 'express';
 import cors from 'cors';
 import path from 'path';
@@ -11,8 +11,6 @@ import adminRoutes from '../Routes/adminRoutes.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
-
 const app = express();
 // Modern Express middleware setup
 app.use(cors({
@@ -22,6 +20,11 @@ app.use(cors({
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Serve static files (images, CSS, JS) from the parent directory
+app.use(express.static(path.resolve(__dirname, '../'), {
+    maxAge: '1d' // Cache images/static files for 1 day to improve speed
+}));
 
 app.get('/', (req, res) => {
     res.sendFile(path.resolve(__dirname, '../index.html'));
@@ -69,6 +72,3 @@ process.on('SIGINT', () => {
         console.log('Process terminated');
     });
 });
-
-
-

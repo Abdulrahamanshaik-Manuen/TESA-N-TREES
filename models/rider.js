@@ -18,7 +18,7 @@ const riderSchema = new mongoose.Schema({
     },
     password: {
         type: String,
-        required: true
+        required: false
     },
     role: {
         type: String,
@@ -28,16 +28,16 @@ const riderSchema = new mongoose.Schema({
         type: String,
         required: true
     },
-    profilePhoto: { type: Buffer },
+    profilePhoto: { type: String },
     documents: {
-        selfiePhoto: { type: Buffer, required: true },
-        Aadhar: { type: Buffer, required: true },
+        selfiePhoto: { type: String, required: true },
+        Aadhar: { type: String, required: true },
         aadharNumber: { type: String, required: true },
-        PanCardDetails: { type: Buffer, required: true },
+        PanCardDetails: { type: String, required: true },
         panNumber: { type: String, required: true },
-        licenseNumber: { type: Buffer, required: true },
+        licenseNumber: { type: String, required: true },
         licenseNumberText: { type: String, required: true },
-        Rcnumber: { type: Buffer, required: true },
+        Rcnumber: { type: String, required: true },
         rcNumber: { type: String, required: true },
         vehicleType: {
             type: String,
@@ -59,7 +59,3 @@ const riderSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 export default mongoose.model("Rider", riderSchema);
-
-
-
-

@@ -29,6 +29,7 @@
             padding: 20px;
             display: flex;
             justify-content: center;
+            align-items: flex-start;
         }
 
         .container {
@@ -280,8 +281,17 @@
         }
 
         @media (max-width: 600px) {
+            body {
+                padding: 10px;
+            }
+
+            .header h1 {
+                font-size: 1.5rem;
+            }
+
             .grid-form {
                 grid-template-columns: 1fr;
+                gap: 15px;
             }
 
             .form-group.full {
@@ -290,6 +300,14 @@
 
             .profile-photo-group {
                 grid-column: span 1;
+            }
+
+            /* Prevent zoom on iOS and improve touch targets */
+            input,
+            select,
+            textarea,
+            button {
+                font-size: 16px;
             }
         }
     </style>
@@ -336,10 +354,6 @@
                         <div class="form-group">
                             <label>Email Address</label>
                             <input type="email" name="email" placeholder="email@example.com">
-                        </div>
-                        <div class="form-group">
-                            <label>Create Password</label>
-                            <input type="password" name="password" required>
                         </div>
                         <div class="form-group full">
                             <label>Work Location (Area/City)</label>
@@ -503,6 +517,19 @@
             const formData = new FormData(e.target);
             const messageDiv = document.getElementById('registerMessage');
 
+            // Form Validation
+            const phone = formData.get('phone');
+            const email = formData.get('email');
+
+            if (!/^\d{10}$/.test(phone)) {
+                messageDiv.innerHTML = `<div class="message error">Phone number must be exactly 10 digits.</div>`;
+                return;
+            }
+            if (email && !email.toLowerCase().endsWith('@gmail.com')) {
+                messageDiv.innerHTML = `<div class="message error">Email must end with @gmail.com</div>`;
+                return;
+            }
+
             const btn = e.target.querySelector('button');
             btn.innerText = "Processing...";
             btn.disabled = true;
@@ -557,6 +584,11 @@
 
             if (!phone) {
                 messageDiv.innerHTML = `<div class="message error">Please enter phone number</div>`;
+                return;
+            }
+
+            if (!/^\d{10}$/.test(phone)) {
+                messageDiv.innerHTML = `<div class="message error">Phone number must be exactly 10 digits.</div>`;
                 return;
             }
 

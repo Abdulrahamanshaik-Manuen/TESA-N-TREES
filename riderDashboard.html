@@ -660,6 +660,14 @@
 
         async function setProtectedImage(imgEl, url) {
             if (!url || !imgEl) return;
+
+            // If it's a public URL (e.g., Cloudinary), set directly to avoid CORS issues
+            if (/^https?:\/\//i.test(url)) {
+                imgEl.src = url;
+                return;
+            }
+
+            // Otherwise, treat as protected API route and fetch with token
             try {
                 const response = await fetch(url, {
                     headers: { 'Authorization': `Bearer ${currentToken}` }
@@ -927,13 +935,16 @@
 
             docTypes.forEach(doc => {
                 const uploaded = documents[doc.key];
+                const imageUrl = uploaded && /^https?:\/\//i.test(uploaded)
+                    ? uploaded
+                    : `/api/rider/documents/${doc.key}/${rider.id}`;
                 html += `
                     <div style="border: 1px solid #ddd; border-radius: 8px; padding: 15px; text-align: center; background: ${uploaded ? '#f8fff8' : '#fff8f8'};">
                         <h4 style="margin-bottom:10px;">${doc.label}</h4>
                         ${uploaded ?
                         '<span style="color: var(--success); font-weight: bold;">✓ Uploaded</span>' :
                         '<span style="color: var(--danger); font-weight: bold;">✗ Not Uploaded</span>'}
-                        ${uploaded ? `<br><img data-protected-src="/api/rider/documents/${doc.key}/${rider.id}" alt="${doc.label}" style="max-width: 100%; max-height: 150px; margin-top: 10px; border-radius: 4px; object-fit: contain;">` : ''}
+                        ${uploaded ? `<br><img data-protected-src="${imageUrl}" alt="${doc.label}" style="max-width: 100%; max-height: 150px; margin-top: 10px; border-radius: 4px; object-fit: contain;">` : ''}
                         ${doc.number && documents[doc.number] ? `<br><small><strong>${doc.label} Number:</strong> ${documents[doc.number]}</small>` : ''}
                     </div>
                 `;

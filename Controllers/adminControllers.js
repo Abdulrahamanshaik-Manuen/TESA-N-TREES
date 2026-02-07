@@ -93,21 +93,21 @@ export const getRiderDetails = async (req, res) => {
     try {
         const { riderId } = req.params;
         // IMPORTANT: Exclude all large binary fields to prevent fetching huge data.
-        // We will construct URLs for the frontend to fetch images individually.
-        const rider = await Rider.findById(riderId).select('-password -profilePhoto -documents.selfiePhoto -documents.Aadhar -documents.PanCardDetails -documents.licenseNumber -documents.Rcnumber');
+        // Since images are now URLs (strings), we can include them.
+        const rider = await Rider.findById(riderId).select('-password');
         if (!rider) return res.status(404).json({ message: "Rider not found" });
 
         // Create a plain object to modify before sending
         const riderObject = rider.toObject();
 
-        // Add URLs for the frontend to use in <img> tags
-        riderObject.profilePhotoUrl = `/api/rider/profile/photo/${rider._id}`;
+        // Map stored Cloudinary URLs to the expected frontend properties
+        riderObject.profilePhotoUrl = rider.profilePhoto;
         if (riderObject.documents) {
-            riderObject.documents.selfiePhotoUrl = `/api/rider/documents/selfiePhoto/${rider._id}`;
-            riderObject.documents.AadharUrl = `/api/rider/documents/Aadhar/${rider._id}`;
-            riderObject.documents.PanCardDetailsUrl = `/api/rider/documents/PanCardDetails/${rider._id}`;
-            riderObject.documents.licenseNumberUrl = `/api/rider/documents/licenseNumber/${rider._id}`;
-            riderObject.documents.RcnumberUrl = `/api/rider/documents/Rcnumber/${rider._id}`;
+            riderObject.documents.selfiePhotoUrl = rider.documents.selfiePhoto;
+            riderObject.documents.AadharUrl = rider.documents.Aadhar;
+            riderObject.documents.PanCardDetailsUrl = rider.documents.PanCardDetails;
+            riderObject.documents.licenseNumberUrl = rider.documents.licenseNumber;
+            riderObject.documents.RcnumberUrl = rider.documents.Rcnumber;
         }
 
         res.json({
