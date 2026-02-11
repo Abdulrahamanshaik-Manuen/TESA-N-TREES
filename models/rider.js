@@ -53,7 +53,20 @@ const riderSchema = new mongoose.Schema({
     verifiedBy: { type: String, default: null },
     verifiedAt: { type: Date, default: null },
     adminComments: { type: String, default: "" },
+    isOnline: { type: Boolean, default: false },
     isAvailable: { type: Boolean, default: true },
+    lastOnlineAt: { type: Date, default: null },
+    currentLocation: {
+        type: {
+            type: String,
+            enum: ["Point"],
+            default: "Point"
+        },
+        coordinates: {
+            type: [Number], // [lng, lat]
+            default: [0, 0]
+        }
+    },
     isActive: { type: Boolean, default: true },
     totalDeliveries: { type: Number, default: 0 }
 }, { timestamps: true });

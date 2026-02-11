@@ -1,4 +1,3 @@
-import '../config/env.js';
 import mongoose from 'mongoose';
 import Rider from '../models/rider.js';
 import Order from '../models/order.js';
@@ -30,7 +29,7 @@ const uploadToCloudinary = (buffer) => {
 
 export const registerRider = async (req, res) => {
     try {
-        const { name, phone, email, Location, vehicleType, aadharNumber, panNumber, licenseNumberText, RcNumber } = req.body;
+        const { name, phone, email, Location, direction, vehicleType, aadharNumber, panNumber, licenseNumberText, RcNumber } = req.body;
 
         if (!name || !phone || !Location || !vehicleType) {
             return res.status(400).json({ message: "All required fields missing" });
@@ -78,7 +77,7 @@ export const registerRider = async (req, res) => {
             return res.status(400).json({ message: "All document numbers are required" });
         }
 
-        const rider = await Rider.create({ name, phone, email, Location, profilePhoto, documents });
+        const rider = await Rider.create({ name, phone, email, Location, direction, profilePhoto, documents });
 
         res.status(201).json({
             success: true,
@@ -120,6 +119,15 @@ export const seedRiderHistory = async (req, res) => {
         const yesterday = new Date(now);
         yesterday.setDate(yesterday.getDate() - 1);
 
+        const lastWeek = new Date(now);
+        lastWeek.setDate(lastWeek.getDate() - 4);
+
+        const twoWeeksAgo = new Date(now);
+        twoWeeksAgo.setDate(twoWeeksAgo.getDate() - 15);
+
+        const lastMonth = new Date(now);
+        lastMonth.setDate(lastMonth.getDate() - 35);
+
         const dummyOrders = [
             {
                 status: 'delivered',
@@ -156,6 +164,33 @@ export const seedRiderHistory = async (req, res) => {
                 dropLocation: 'Metro Station',
                 createdAt: new Date(now.getTime() - 5 * 60 * 60 * 1000),
                 deliveredAt: new Date(now.getTime() - 4.5 * 60 * 60 * 1000)
+            },
+            {
+                status: 'delivered',
+                items: [{ name: 'Samosa Platter', quantity: 1, price: 120 }],
+                totalAmount: 120,
+                pickupLocation: 'Indian Snacks',
+                dropLocation: 'Tech Park B',
+                createdAt: lastWeek,
+                deliveredAt: new Date(lastWeek.getTime() + 20 * 60000)
+            },
+            {
+                status: 'delivered',
+                items: [{ name: 'Family Pizza', quantity: 1, price: 450 }],
+                totalAmount: 450,
+                pickupLocation: 'Pizza Hut',
+                dropLocation: 'Green Valley Apts',
+                createdAt: twoWeeksAgo,
+                deliveredAt: new Date(twoWeeksAgo.getTime() + 45 * 60000)
+            },
+            {
+                status: 'delivered',
+                items: [{ name: 'Burger Meal', quantity: 2, price: 300 }],
+                totalAmount: 300,
+                pickupLocation: 'Burger Joint',
+                dropLocation: 'Downtown',
+                createdAt: lastMonth,
+                deliveredAt: new Date(lastMonth.getTime() + 40 * 60000)
             },
             // Active Order (Accepted)
             {
@@ -272,6 +307,7 @@ export const loginRider = async (req, res) => {
                 phone: rider.phone,
                 email: rider.email,
                 Location: rider.Location,
+                direction: rider.direction,
                 isAvailable: rider.isAvailable,
                 verificationStatus: rider.verificationStatus,
                 vehicleType: rider.documents?.vehicleType || 'Not specified',
@@ -300,13 +336,14 @@ export const loginRider = async (req, res) => {
 // Update rider profile
 export const updateRiderProfile = async (req, res) => {
     try {
-        const { name, email, Location, isAvailable } = req.body;
+        const { name, email, Location, direction, isAvailable } = req.body;
         const riderId = req.user.id;
 
         const updateData = {};
         if (name) updateData.name = name;
         if (email) updateData.email = email;
         if (Location) updateData.Location = Location;
+        if (direction) updateData.direction = direction;
         if (isAvailable !== undefined) updateData.isAvailable = isAvailable;
 
         const rider = await Rider.findByIdAndUpdate(riderId, updateData, { new: true }).select('-password -documents');
@@ -324,6 +361,7 @@ export const updateRiderProfile = async (req, res) => {
                 phone: rider.phone,
                 email: rider.email,
                 Location: rider.Location,
+                direction: rider.direction,
                 verificationStatus: rider.verificationStatus,
                 isAvailable: rider.isAvailable,
                 totalDeliveries: rider.totalDeliveries,
@@ -341,13 +379,104 @@ export const updateRiderProfile = async (req, res) => {
 // =========================
 export const updateAvailability = async (req, res) => {
     try {
-        req.rider.isAvailable = !req.rider.isAvailable;
-        await req.rider.save();
+        const { Location, direction, isAvailable } = req.body;
+
+        // Ensure we have the rider document (handle both req.rider and req.user.id cases)
+        let rider = req.rider;
+        if (!rider && req.user && req.user.id) {
+            rider = await Rider.findById(req.user.id);
+        }
+
+        if (!rider) return res.status(404).json({ message: "Rider not found" });
+
+        if (isAvailable !== undefined) {
+            rider.isAvailable = isAvailable;
+        } else {
+            rider.isAvailable = !rider.isAvailable;
+        }
+
+        if (rider.isAvailable) {
+            rider.lastOnlineAt = new Date();
+        }
+
+        // Update location and direction if provided (useful when going online)
+        if (Location) rider.Location = Location;
+        if (direction) rider.direction = direction;
+
+        await rider.save();
 
         res.json({
             success: true,
-            message: "Availability updated",
-            isAvailable: req.rider.isAvailable
+            message: rider.isAvailable ? "You are now Online" : "You are now Offline",
+            isAvailable: rider.isAvailable,
+            Location: rider.Location,
+            direction: rider.direction
+        });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+// =========================
+// TOGGLE ONLINE STATUS (New Button)
+// POST /api/rider/toggle-online
+// =========================
+export const toggleOnlineStatus = async (req, res) => {
+    try {
+        // Handle both req.rider and req.user.id cases
+        let riderId;
+        if (req.rider) {
+            riderId = req.rider._id;
+        } else if (req.user && req.user.id) {
+            riderId = req.user.id;
+        } else {
+            return res.status(401).json({ message: "Unauthorized" });
+        }
+
+        const { status } = req.body; // true / false
+
+        const rider = await Rider.findByIdAndUpdate(
+            riderId,
+            {
+                isOnline: status,
+                isAvailable: status, // Sync isAvailable with isOnline
+                lastOnlineAt: status ? new Date() : null
+            },
+            { new: true }
+        );
+
+        res.json({
+            success: true,
+            message: status ? "You are ONLINE 🟢" : "You are OFFLINE 🔴",
+            isOnline: rider.isOnline,
+            isAvailable: rider.isAvailable
+        });
+
+    } catch (err) {
+        res.status(500).json({ message: err.message });
+    }
+};
+
+// =========================
+// UPDATE RIDER LOCATION (For Map Tracking)
+// PUT /api/rider/location
+// =========================
+export const updateLocation = async (req, res) => {
+    try {
+        const { Location, direction } = req.body;
+        const riderId = req.user.id;
+
+        const updateData = {};
+        if (Location) updateData.Location = Location;
+        if (direction) updateData.direction = direction;
+
+        const rider = await Rider.findByIdAndUpdate(riderId, updateData, { new: true });
+
+        res.json({
+            success: true,
+            message: "Location updated",
+            Location: rider.Location,
+            direction: rider.direction
         });
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -575,6 +704,7 @@ export const getRiderProfile = async (req, res) => {
                 phone: rider.phone,
                 email: rider.email,
                 Location: rider.Location,
+                direction: rider.direction,
                 verificationStatus: rider.verificationStatus,
                 isAvailable: rider.isAvailable,
                 totalDeliveries: rider.totalDeliveries,
@@ -738,6 +868,9 @@ export const getDashboardStats = async (req, res) => {
     try {
         const riderId = req.user.id;
 
+        // Fetch rider details for dashboard display
+        const rider = await Rider.findById(riderId).select('Location direction isAvailable isOnline');
+
         // Get total orders
         const totalOrders = await Order.countDocuments({ rider: riderId });
 
@@ -786,6 +919,12 @@ export const getDashboardStats = async (req, res) => {
 
         res.json({
             success: true,
+            rider: {
+                Location: rider?.Location,
+                direction: rider?.direction,
+                isAvailable: rider?.isAvailable,
+                isOnline: rider?.isOnline
+            },
             totalOrders,
             completedOrders,
             totalEarnings,
@@ -872,6 +1011,7 @@ export const getRiderDocuments = async (req, res) => {
                 phone: rider.phone,
                 email: rider.email,
                 Location: rider.Location,
+                direction: rider.direction,
                 vehicleType: rider.documents?.vehicleType,
                 createdAt: rider.createdAt,
                 totalDeliveries: rider.totalDeliveries || 0,

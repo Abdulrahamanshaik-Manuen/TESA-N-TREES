@@ -15,12 +15,14 @@ import {
     uploadProfilePhoto,
     getProfilePhoto,
     getDashboardStats,
+    updateAvailability,
     getRiderEarnings,
     getRiderDocuments,
     getRiderDocumentImages,
     getDocumentImage,
     uploadRiderDocuments,
-    seedRiderHistory
+    seedRiderHistory,
+    toggleOnlineStatus
 } from '../Controllers/riderControllers.js';
 import { authenticateToken, authenticateRider } from '../Middlewares/authMiddleware.js';
 
@@ -54,6 +56,8 @@ router.get('/documents/:docType/:id', getDocumentImage);
 router.use(authenticateRider);
 
 router.get('/dashboard-stats', getDashboardStats);
+router.put('/availability', updateAvailability);
+router.post('/toggle-online', toggleOnlineStatus);
 router.get('/orders', getMyOrders);
 router.get('/available-orders', getAvailableOrders);
 router.put('/accept/:orderId', acceptOrder);

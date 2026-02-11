@@ -1,4 +1,3 @@
-import '../config/env.js';
 import express from 'express';
 import cors from 'cors';
 import path from 'path';
@@ -20,6 +19,15 @@ app.use(cors({
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// SECURITY: Prevent access to sensitive backend files and secrets
+app.use((req, res, next) => {
+    const sensitivePaths = ['/node_modules', '/.env', '/Server', '/config', '/Controllers', '/models', '/Routes', '/utils'];
+    if (sensitivePaths.some(path => req.path.startsWith(path) || req.path === '/.env')) {
+        return res.status(403).send('Access Denied');
+    }
+    next();
+});
 
 // Serve static files (images, CSS, JS) from the parent directory
 app.use(express.static(path.resolve(__dirname, '../'), {
@@ -50,25 +58,35 @@ app.get('/adminDashboard', (req, res) => {
 app.use('/api/rider', riderRoutes);
 app.use('/api/admin', adminRoutes);
 
-connectDB();
+const startServer = async () => {
+    try {
+        // 1. Connect to the database first
+        await connectDB();
 
-const PORT = process.env.PORT || 3000;
+        // 2. Only start the server if the DB connection is successful
+        const PORT = process.env.PORT || 3000;
+        const server = app.listen(PORT, () => {
+            console.log(`🚀 Server running on port ${PORT}`);
+        });
 
-const server = app.listen(PORT, () => {
-    console.log(`🚀 Server running on port ${PORT}`);
-});
+        // Graceful shutdown
+        process.on('SIGTERM', () => {
+            console.log('SIGTERM received, shutting down gracefully');
+            server.close(() => {
+                console.log('Process terminated');
+            });
+        });
 
-// Graceful shutdown
-process.on('SIGTERM', () => {
-    console.log('SIGTERM received, shutting down gracefully');
-    server.close(() => {
-        console.log('Process terminated');
-    });
-});
+        process.on('SIGINT', () => {
+            console.log('SIGINT received, shutting down gracefully');
+            server.close(() => {
+                console.log('Process terminated');
+            });
+        });
+    } catch (error) {
+        // This catch block will now properly handle any error during startup
+        console.error('🔴 Failed to start server:', error);
+    }
+};
 
-process.on('SIGINT', () => {
-    console.log('SIGINT received, shutting down gracefully');
-    server.close(() => {
-        console.log('Process terminated');
-    });
-});
+startServer();
