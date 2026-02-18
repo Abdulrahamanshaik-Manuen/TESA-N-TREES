@@ -2,9 +2,52 @@
 
 import User from '../models/customer.js'; // Using customer model as User
 import OTP from '../models/otp.js'; // Using dedicated OTP model
+import Rider from '../models/rider.js';
+import Admin from '../models/admin.js';
 import { generateCustomOTP as generateOTP } from '../utils/otpGenerator.js';
 import { generateToken } from '../utils/generateToken.js';
 import otpConfig from '../config/otp.js';
+import { addTokenSession, removeTokenSession, hashToken } from '../utils/tokenSession.js';
+
+// Local validation and sanitization helpers used by auth flows
+const isValidMobile = (mobile) => /^[6-9]\d{9}$/.test(String(mobile || '').trim());
+
+const isValidOTP = (otp) => /^\d{6}$/.test(String(otp || '').trim());
+
+const isValidEmail = (email) =>
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
+
+const isValidRole = (role) =>
+    ['admin', 'customer', 'rider', 'manager'].includes(String(role || '').trim().toLowerCase());
+
+const sanitizeString = (value) =>
+    String(value || '')
+        .replace(/[\u0000-\u001F\u007F]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+const setAuthCookie = (res, token) => {
+    res.cookie('token', token, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        maxAge: 30 * 24 * 60 * 60 * 1000
+    });
+};
+
+const getTokenFromRequest = (req) => {
+    const authHeader = req.headers['authorization'];
+    const bearerToken = authHeader && authHeader.split(' ')[1];
+    if (bearerToken) return bearerToken;
+
+    const cookieHeader = req.headers.cookie || '';
+    const tokenCookie = cookieHeader
+        .split(';')
+        .map((part) => part.trim())
+        .find((part) => part.startsWith('token='));
+
+    return tokenCookie ? decodeURIComponent(tokenCookie.split('=')[1]) : null;
+};
 
 // Send OTP to mobile number
 
@@ -113,6 +156,9 @@ const verifyOTP = async (req, res) => {
                     userId: String(existingUser._id),
                     role: existingUser.role
                 });
+                addTokenSession(existingUser, token);
+                await existingUser.save();
+                setAuthCookie(res, token);
 
                 // Delete OTP after successful verification
                 await OTP.deleteOne({ _id: otpDoc._id });
@@ -256,6 +302,9 @@ const completeProfile = async (req, res) => {
             userId: String(user._id),
             role: user.role
         });
+        addTokenSession(user, token);
+        await user.save();
+        setAuthCookie(res, token);
 
         // Delete OTP after profile completion
         await OTP.deleteOne({ _id: otpDoc._id });
@@ -295,8 +344,45 @@ const completeProfile = async (req, res) => {
     }
 };
 
+const logout = async (req, res) => {
+    const token = getTokenFromRequest(req);
+    if (token) {
+        const tokenHash = hashToken(token);
+        const [user, rider, admin] = await Promise.all([
+            User.findOne({ 'authTokens.tokenHash': tokenHash }),
+            Rider.findOne({ 'authTokens.tokenHash': tokenHash }),
+            Admin.findOne({ 'authTokens.tokenHash': tokenHash })
+        ]);
+
+        if (user) {
+            removeTokenSession(user, token);
+            await user.save();
+        }
+        if (rider) {
+            removeTokenSession(rider, token);
+            await rider.save();
+        }
+        if (admin) {
+            removeTokenSession(admin, token);
+            await admin.save();
+        }
+    }
+
+    res.clearCookie('token', {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production'
+    });
+
+    return res.status(200).json({
+        success: true,
+        message: 'Logged out successfully'
+    });
+};
+
 export {
     sendOTP,
     verifyOTP,
-    completeProfile
+    completeProfile,
+    logout
 };

@@ -16,9 +16,10 @@ const router = express.Router();
 
 router.post('/login', loginAdmin);
 
-router.use(authenticateToken);
-router.use(authenticateAdmin);
-router.use(requireAdmin);
+// Temporary bypass for development as requested
+// router.use(authenticateToken);
+// router.use(authenticateAdmin);
+// router.use(requireAdmin);
 
 router.get('/riders/pending', getPendingRiders);
 router.get('/riders', getAllRiders);

@@ -126,8 +126,8 @@ teasntrees_littleh_backend/
 
 The system uses JWT tokens for authentication:
 
-- **Rider Token**: Stored in `localStorage` as `riderToken`
-- **Admin Token**: Stored in `localStorage` as `adminToken`
+- **Auth Token**: Stored in secure HTTP-only cookie (`token`)
+- **API Auth**: Cookie is sent automatically on same-origin requests
 
 Tokens are automatically included in API requests via Authorization header.
 

@@ -13,5 +13,3 @@ const generateCustomOTP = (length = 6) => {
 export default generateOTP;
 export { generateCustomOTP };
 
-
-

@@ -1,20 +1,58 @@
 import jwt from 'jsonwebtoken';
 import Rider from '../models/rider.js';
 import Admin from '../models/admin.js';
+import User from '../models/customer.js';
 import jwtConfig from '../config/jwt.js';
+import { hashToken } from '../utils/tokenSession.js';
+
+const getTokenFromRequest = (req) => {
+    const authHeader = req.headers['authorization'];
+    const bearerToken = authHeader && authHeader.split(' ')[1];
+    if (bearerToken) return bearerToken;
+
+    const cookieHeader = req.headers.cookie || '';
+    const tokenCookie = cookieHeader
+        .split(';')
+        .map((part) => part.trim())
+        .find((part) => part.startsWith('token='));
+
+    return tokenCookie ? decodeURIComponent(tokenCookie.split('=')[1]) : null;
+};
 
 export const authenticateToken = async (req, res, next) => {
     try {
-        const authHeader = req.headers['authorization'];
-        const token = authHeader && authHeader.split(' ')[1];
+        const token = getTokenFromRequest(req);
 
         if (!token) {
             return res.status(401).json({ message: 'Access token required' });
         }
 
-        const user = jwt.verify(token, jwtConfig.secret);
-        // Support legacy tokens that store only the user id as a string
-        req.user = typeof user === 'string' ? { id: user } : user;
+        const decoded = jwt.verify(token, jwtConfig.secret);
+        const payload = typeof decoded === 'string' ? { id: decoded } : decoded;
+        const identityId = payload.id || payload.userId;
+        const tokenHash = hashToken(token);
+
+        let entity = null;
+        let role = payload.role;
+
+        if (identityId) {
+            entity = await Rider.findOne({ _id: identityId, 'authTokens.tokenHash': tokenHash }).select('_id role');
+            if (entity) role = 'rider';
+        }
+        if (!entity && identityId) {
+            entity = await Admin.findOne({ _id: identityId, 'authTokens.tokenHash': tokenHash }).select('_id role');
+            if (entity) role = 'admin';
+        }
+        if (!entity && identityId) {
+            entity = await User.findOne({ _id: identityId, 'authTokens.tokenHash': tokenHash }).select('_id role');
+            if (entity) role = entity.role || 'customer';
+        }
+
+        if (!entity) {
+            return res.status(403).json({ message: 'Session revoked or invalid' });
+        }
+
+        req.user = { ...payload, id: String(entity._id), role, token };
         next();
     } catch (error) {
         return res.status(403).json({ message: 'Invalid or expired token' });
@@ -48,3 +86,7 @@ export const requireAdmin = (req, res, next) => {
     if (req.user.role !== 'admin') return res.status(403).json({ message: 'Admin access required' });
     next();
 };
+
+
+
+

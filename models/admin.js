@@ -11,7 +11,12 @@ const adminSchema = new mongoose.Schema({
         canViewReports: { type: Boolean, default: true }
     },
     isActive: { type: Boolean, default: true },
-    lastLogin: { type: Date, default: null }
+    lastLogin: { type: Date, default: null },
+    authTokens: [{
+        tokenHash: { type: String, required: true },
+        createdAt: { type: Date, default: Date.now },
+        lastUsedAt: { type: Date, default: Date.now }
+    }]
 }, { timestamps: true });
 
 export default mongoose.model("Admin", adminSchema);

@@ -4,6 +4,7 @@ const orderSchema = new mongoose.Schema({
     orderId: { type: String, required: true, unique: true },
     customer: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     rider: { type: mongoose.Schema.Types.ObjectId, ref: "Rider", default: null },
+    rejectedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: "Rider" }],
     items: [{
         name: String,
         quantity: Number,
@@ -13,6 +14,14 @@ const orderSchema = new mongoose.Schema({
     status: { type: String, enum: ["pending", "accepted", "picked_up", "on_the_way", "delivered", "cancelled"], default: "pending" },
     pickupLocation: { type: String, required: true },
     dropLocation: { type: String, required: true },
+    pickupCoordinates: {
+        latitude: Number,
+        longitude: Number
+    },
+    dropCoordinates: {
+        latitude: Number,
+        longitude: Number
+    },
     acceptedAt: { type: Date },
     pickedUpAt: { type: Date },
     onTheWayAt: { type: Date },
@@ -27,7 +36,3 @@ const orderSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 export default mongoose.model("Order", orderSchema);
-
-
-
-

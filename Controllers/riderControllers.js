@@ -1,4 +1,3 @@
-import mongoose from 'mongoose';
 import Rider from '../models/rider.js';
 import Order from '../models/order.js';
 import '../models/customer.js';
@@ -7,13 +6,25 @@ import generateOTP from '../utils/otpGenerator.js';
 import jwt from 'jsonwebtoken';
 import jwtConfig from '../config/jwt.js';
 import { v2 as cloudinary } from 'cloudinary';
+import { addTokenSession } from '../utils/tokenSession.js';
 
+const setAuthCookie = (res, token) => {
+    res.cookie('token', token, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        maxAge: 30 * 24 * 60 * 60 * 1000
+    });
+};
+
+// Configure Cloudinary for image storage using environment variables
 cloudinary.config({
     cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
     api_key: process.env.CLOUDINARY_API_KEY,
     api_secret: process.env.CLOUDINARY_API_SECRET
 });
 
+// Helper function to upload a file buffer to Cloudinary and return the secure URL
 const uploadToCloudinary = (buffer) => {
     return new Promise((resolve, reject) => {
         const uploadStream = cloudinary.uploader.upload_stream(
@@ -27,6 +38,47 @@ const uploadToCloudinary = (buffer) => {
     });
 };
 
+// Helper function to convert degrees to radians
+const deg2rad = (deg) => {
+    return deg * (Math.PI / 180);
+};
+
+// Helper function to calculate distance between two coordinates (Haversine formula)
+// Standard implementation based on the Haversine formula for geospatial calculations
+const getDistanceFromLatLonInKm = (lat1, lon1, lat2, lon2) => {
+    const pLat1 = Number(lat1);
+    const pLon1 = Number(lon1);
+    const pLat2 = Number(lat2);
+    const pLon2 = Number(lon2);
+
+    if (
+        !Number.isFinite(pLat1) ||
+        !Number.isFinite(pLon1) ||
+        !Number.isFinite(pLat2) ||
+        !Number.isFinite(pLon2)
+    ) {
+        return null;
+    }
+
+    const R = 6371; // Earth radius in km
+    const dLat = deg2rad(pLat2 - pLat1);
+    const dLon = deg2rad(pLon2 - pLon1);
+    const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(deg2rad(pLat1)) *
+        Math.cos(deg2rad(pLat2)) *
+        Math.sin(dLon / 2) *
+        Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return R * c;
+};
+
+/**
+ * Registers a new rider.
+ * - Validates input fields and email domain.
+ * - Uploads profile photo and documents to Cloudinary.
+ * - Creates a new Rider record and emits a socket event to admins.
+ */
 export const registerRider = async (req, res) => {
     try {
         const { name, phone, email, Location, direction, vehicleType, aadharNumber, panNumber, licenseNumberText, RcNumber } = req.body;
@@ -79,13 +131,22 @@ export const registerRider = async (req, res) => {
 
         const rider = await Rider.create({ name, phone, email, Location, direction, profilePhoto, documents });
 
+        // Emit real-time event for admin dashboard
+        if (req.io) {
+            req.io.emit('new_rider_registered', { riderId: rider._id, name: rider.name });
+        }
+
+        const token = jwt.sign({ id: String(rider._id), role: 'rider' }, jwtConfig.secret, {
+            expiresIn: jwtConfig.expiresIn,
+            algorithm: jwtConfig.algorithm
+        });
+        addTokenSession(rider, token);
+        await rider.save();
+
         res.status(201).json({
             success: true,
             message: "Rider registered successfully",
-            token: jwt.sign({ id: String(rider._id) }, jwtConfig.secret, {
-                expiresIn: jwtConfig.expiresIn,
-                algorithm: jwtConfig.algorithm
-            }),
+            token,
             rider: { id: rider._id, name: rider.name, phone: rider.phone, role: rider.role }
         });
 
@@ -94,153 +155,11 @@ export const registerRider = async (req, res) => {
     }
 };
 
-// =========================
-// SEED RIDER HISTORY (DEV TOOL)
-// POST /api/rider/seed-history
-// =========================
-export const seedRiderHistory = async (req, res) => {
-    try {
-        const riderId = req.rider._id;
-
-        const generateOrderId = () => {
-            const chars = '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-            let result = '';
-            for (let i = 0; i < 8; i++) {
-                result += chars.charAt(Math.floor(Math.random() * chars.length));
-            }
-            return result;
-        };
-
-        // Try to find a random customer to assign orders to
-        const customer = await mongoose.model('User').findOne();
-        const customerId = customer ? customer._id : null;
-
-        const now = new Date();
-        const yesterday = new Date(now);
-        yesterday.setDate(yesterday.getDate() - 1);
-
-        const lastWeek = new Date(now);
-        lastWeek.setDate(lastWeek.getDate() - 4);
-
-        const twoWeeksAgo = new Date(now);
-        twoWeeksAgo.setDate(twoWeeksAgo.getDate() - 15);
-
-        const lastMonth = new Date(now);
-        lastMonth.setDate(lastMonth.getDate() - 35);
-
-        const dummyOrders = [
-            {
-                status: 'delivered',
-                items: [{ name: 'Masala Chai', quantity: 2, price: 20 }, { name: 'Bun Maska', quantity: 1, price: 30 }],
-                totalAmount: 70,
-                pickupLocation: 'Tea Stall 1',
-                dropLocation: 'Office Complex A',
-                createdAt: yesterday,
-                deliveredAt: new Date(yesterday.getTime() + 30 * 60000) // 30 mins later
-            },
-            {
-                status: 'delivered',
-                items: [{ name: 'Cold Coffee', quantity: 1, price: 80 }],
-                totalAmount: 80,
-                pickupLocation: 'Cafe Central',
-                dropLocation: 'Residential Tower B',
-                createdAt: yesterday,
-                deliveredAt: new Date(yesterday.getTime() + 45 * 60000)
-            },
-            {
-                status: 'delivered',
-                items: [{ name: 'Veg Sandwich', quantity: 2, price: 50 }],
-                totalAmount: 100,
-                pickupLocation: 'Snack Point',
-                dropLocation: 'City Center',
-                createdAt: new Date(now.getTime() - 3 * 60 * 60 * 1000),
-                deliveredAt: new Date(now.getTime() - 2.5 * 60 * 60 * 1000)
-            },
-            {
-                status: 'delivered',
-                items: [{ name: 'Paneer Roll', quantity: 1, price: 90 }],
-                totalAmount: 90,
-                pickupLocation: 'Rolls King',
-                dropLocation: 'Metro Station',
-                createdAt: new Date(now.getTime() - 5 * 60 * 60 * 1000),
-                deliveredAt: new Date(now.getTime() - 4.5 * 60 * 60 * 1000)
-            },
-            {
-                status: 'delivered',
-                items: [{ name: 'Samosa Platter', quantity: 1, price: 120 }],
-                totalAmount: 120,
-                pickupLocation: 'Indian Snacks',
-                dropLocation: 'Tech Park B',
-                createdAt: lastWeek,
-                deliveredAt: new Date(lastWeek.getTime() + 20 * 60000)
-            },
-            {
-                status: 'delivered',
-                items: [{ name: 'Family Pizza', quantity: 1, price: 450 }],
-                totalAmount: 450,
-                pickupLocation: 'Pizza Hut',
-                dropLocation: 'Green Valley Apts',
-                createdAt: twoWeeksAgo,
-                deliveredAt: new Date(twoWeeksAgo.getTime() + 45 * 60000)
-            },
-            {
-                status: 'delivered',
-                items: [{ name: 'Burger Meal', quantity: 2, price: 300 }],
-                totalAmount: 300,
-                pickupLocation: 'Burger Joint',
-                dropLocation: 'Downtown',
-                createdAt: lastMonth,
-                deliveredAt: new Date(lastMonth.getTime() + 40 * 60000)
-            },
-            // Active Order (Accepted)
-            {
-                status: 'accepted',
-                items: [{ name: 'Hot Chocolate', quantity: 1, price: 120 }],
-                totalAmount: 120,
-                pickupLocation: 'Brew House',
-                dropLocation: 'IT Park',
-                createdAt: new Date(now.getTime() - 20 * 60000),
-                acceptedAt: new Date(now.getTime() - 15 * 60000)
-            }
-        ];
-
-        const createdOrders = [];
-
-        for (const data of dummyOrders) {
-            const order = await Order.create({
-                orderId: `TNT-${generateOrderId()}`,
-                customer: customerId,
-                items: data.items,
-                totalAmount: data.totalAmount,
-                pickupLocation: data.pickupLocation,
-                dropLocation: data.dropLocation,
-                status: data.status,
-                rider: riderId,
-                createdAt: data.createdAt,
-                acceptedAt: data.createdAt,
-                pickedUpAt: data.createdAt,
-                onTheWayAt: data.createdAt,
-                deliveredAt: data.deliveredAt,
-                history: [
-                    { status: 'pending', timestamp: data.createdAt, updatedByModel: 'System' },
-                    { status: 'accepted', timestamp: data.createdAt, updatedBy: riderId, updatedByModel: 'Rider' },
-                    { status: 'delivered', timestamp: data.deliveredAt, updatedBy: riderId, updatedByModel: 'Rider' }
-                ]
-            });
-            createdOrders.push(order);
-        }
-
-        res.json({
-            success: true,
-            message: `Successfully seeded ${createdOrders.length} orders for rider`,
-            orders: createdOrders
-        });
-
-    } catch (error) {
-        res.status(500).json({ message: error.message });
-    }
-};
-
+/**
+ * Handles Rider Login.
+ * - Action 'send_otp': Generates a mock OTP and logs it to the console (for dev/demo).
+ * - Action 'login': Verifies the OTP and issues a JWT token.
+ */
 export const loginRider = async (req, res) => {
     try {
         const { phone, otp, action } = req.body;
@@ -294,13 +213,19 @@ export const loginRider = async (req, res) => {
             return res.status(404).json({ message: "Rider not found" });
         }
 
+        const token = jwt.sign({ id: String(rider._id), role: 'rider' }, jwtConfig.secret, {
+            expiresIn: jwtConfig.expiresIn,
+            algorithm: jwtConfig.algorithm
+        });
+        addTokenSession(rider, token);
+        await rider.save();
+
+        setAuthCookie(res, token);
+
         res.json({
             success: true,
             message: "Login successful",
-            token: jwt.sign({ id: String(rider._id) }, jwtConfig.secret, {
-                expiresIn: jwtConfig.expiresIn,
-                algorithm: jwtConfig.algorithm
-            }),
+            token,
             rider: {
                 id: rider._id,
                 name: rider.name,
@@ -333,7 +258,9 @@ export const loginRider = async (req, res) => {
     }
 };
 
-// Update rider profile
+/**
+ * Updates the rider's profile information (Name, Email, Location, etc.).
+ */
 export const updateRiderProfile = async (req, res) => {
     try {
         const { name, email, Location, direction, isAvailable } = req.body;
@@ -377,6 +304,9 @@ export const updateRiderProfile = async (req, res) => {
 // TOGGLE AVAILABILITY
 // PUT /api/rider/availability
 // =========================
+/**
+ * Toggles the rider's availability status (Online/Offline).
+ */
 export const updateAvailability = async (req, res) => {
     try {
         const { Location, direction, isAvailable } = req.body;
@@ -421,6 +351,10 @@ export const updateAvailability = async (req, res) => {
 // TOGGLE ONLINE STATUS (New Button)
 // POST /api/rider/toggle-online
 // =========================
+/**
+ * Explicitly sets the rider's online status.
+ * Emits a socket event to update the admin dashboard in real-time.
+ */
 export const toggleOnlineStatus = async (req, res) => {
     try {
         // Handle both req.rider and req.user.id cases
@@ -445,6 +379,11 @@ export const toggleOnlineStatus = async (req, res) => {
             { new: true }
         );
 
+        // Emit real-time status update
+        if (req.io) {
+            req.io.emit('rider_status_update', { riderId: rider._id, isOnline: rider.isOnline });
+        }
+
         res.json({
             success: true,
             message: status ? "You are ONLINE 🟢" : "You are OFFLINE 🔴",
@@ -461,22 +400,57 @@ export const toggleOnlineStatus = async (req, res) => {
 // UPDATE RIDER LOCATION (For Map Tracking)
 // PUT /api/rider/location
 // =========================
+/**
+ * Updates the rider's current geographical location.
+ */
 export const updateLocation = async (req, res) => {
     try {
-        const { Location, direction } = req.body;
+        const { Location, direction, latitude, longitude } = req.body;
         const riderId = req.user.id;
 
         const updateData = {};
         if (Location) updateData.Location = Location;
         if (direction) updateData.direction = direction;
+        if (
+            Number.isFinite(Number(latitude)) &&
+            Number.isFinite(Number(longitude))
+        ) {
+            updateData.currentLocation = {
+                type: 'Point',
+                coordinates: [Number(longitude), Number(latitude)]
+            };
+        }
 
         const rider = await Rider.findByIdAndUpdate(riderId, updateData, { new: true });
+
+        // Find active order to link tracking info (Rider + Customer + Order)
+        const activeOrder = await Order.findOne({
+            rider: rider._id,
+            status: { $in: ['accepted', 'picked_up', 'on_the_way'] }
+        }).select('_id customer status');
+
+        // Emit real-time location update for tracking
+        if (req.io) {
+            req.io.emit('rider_location_update', {
+                riderId: rider._id,
+                name: rider.name,
+                phone: rider.phone,
+                Location: rider.Location,
+                direction: rider.direction,
+                coordinates: rider.currentLocation?.coordinates
+                    ? { longitude: rider.currentLocation.coordinates[0], latitude: rider.currentLocation.coordinates[1] }
+                    : null,
+                orderId: activeOrder ? activeOrder._id : null,
+                customerId: activeOrder ? activeOrder.customer : null
+            });
+        }
 
         res.json({
             success: true,
             message: "Location updated",
             Location: rider.Location,
-            direction: rider.direction
+            direction: rider.direction,
+            currentLocation: rider.currentLocation
         });
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -487,6 +461,9 @@ export const updateLocation = async (req, res) => {
 // DELETE RIDER ACCOUNT
 // DELETE /api/rider/delete
 // =========================
+/**
+ * Permanently deletes the rider's account.
+ */
 export const deleteRiderAccount = async (req, res) => {
     try {
         await Rider.findByIdAndDelete(req.rider._id);
@@ -503,14 +480,54 @@ export const deleteRiderAccount = async (req, res) => {
 // GET MY ORDERS
 // GET /api/rider/my-orders
 // =========================
+/**
+ * Fetches all orders assigned to the logged-in rider.
+ */
 export const getMyOrders = async (req, res) => {
     try {
-        const orders = await Order.find({ rider: req.rider._id });
+        const riderId = req.rider ? req.rider._id : req.user.id;
+        const orders = await Order.find({ rider: riderId }).sort({ createdAt: -1 });
+
+        // Get rider's current location for distance calc
+        let riderLocation = req.rider?.currentLocation?.coordinates
+            ? { latitude: req.rider.currentLocation.coordinates[1], longitude: req.rider.currentLocation.coordinates[0] }
+            : null;
+        if (!riderLocation) {
+            const rider = await Rider.findById(riderId).select('currentLocation');
+            if (rider?.currentLocation?.coordinates?.length === 2) {
+                riderLocation = {
+                    latitude: rider.currentLocation.coordinates[1],
+                    longitude: rider.currentLocation.coordinates[0]
+                };
+            }
+        }
+
+        const ordersWithDetails = orders.map(order => {
+            const orderObj = order.toObject();
+
+            // Determine target location based on status
+            let targetLocation = null;
+            if (order.status === 'accepted') {
+                targetLocation = order.pickupCoordinates;
+            } else if (['picked_up', 'on_the_way'].includes(order.status)) {
+                targetLocation = order.dropCoordinates;
+            }
+
+            // Calculate distance if coordinates exist
+            if (riderLocation?.latitude && riderLocation?.longitude &&
+                targetLocation?.latitude && targetLocation?.longitude) {
+                orderObj.distanceToTarget = getDistanceFromLatLonInKm(
+                    riderLocation.latitude, riderLocation.longitude,
+                    targetLocation.latitude, targetLocation.longitude
+                );
+            }
+            return orderObj;
+        });
 
         res.json({
             success: true,
-            count: orders.length,
-            orders
+            count: ordersWithDetails.length,
+            orders: ordersWithDetails
         });
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -520,16 +537,60 @@ export const getMyOrders = async (req, res) => {
 // GET AVAILABLE ORDERS
 // GET /api/rider/available-orders
 // =========================
+/**
+ * Fetches all pending orders that have not yet been assigned to a rider.
+ */
 export const getAvailableOrders = async (req, res) => {
     try {
+        const riderId = req.rider?._id || req.user?.id;
         // Find orders that are pending and have no rider assigned
-        const orders = await Order.find({ status: "pending", rider: null })
+        const orders = await Order.find({
+            status: "pending",
+            $or: [
+                { rider: null },
+                { rider: riderId }
+            ],
+            ...(riderId ? { rejectedBy: { $ne: riderId } } : {})
+        })
             .sort({ createdAt: 1 }); // Oldest first
+
+        // Calculate distance if rider location is available
+        let riderLocation = req.rider?.currentLocation?.coordinates
+            ? { latitude: req.rider.currentLocation.coordinates[1], longitude: req.rider.currentLocation.coordinates[0] }
+            : null;
+        if (!riderLocation && req.user?.id) {
+            const rider = await Rider.findById(req.user.id).select('currentLocation');
+            if (rider?.currentLocation?.coordinates?.length === 2) {
+                riderLocation = {
+                    latitude: rider.currentLocation.coordinates[1],
+                    longitude: rider.currentLocation.coordinates[0]
+                };
+            }
+        }
+
+        const ordersWithDistance = orders.map(order => {
+            const orderObj = order.toObject();
+            if (riderLocation?.latitude && riderLocation?.longitude &&
+                orderObj.pickupCoordinates?.latitude && orderObj.pickupCoordinates?.longitude) {
+                orderObj.distance = getDistanceFromLatLonInKm(
+                    riderLocation.latitude,
+                    riderLocation.longitude,
+                    orderObj.pickupCoordinates.latitude,
+                    orderObj.pickupCoordinates.longitude
+                );
+            }
+            return orderObj;
+        });
+
+        // Sort by distance (nearest first)
+        ordersWithDistance.sort((a, b) => {
+            return (a.distance || Infinity) - (b.distance || Infinity);
+        });
 
         res.json({
             success: true,
-            count: orders.length,
-            orders
+            count: ordersWithDistance.length,
+            orders: ordersWithDistance
         });
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -539,10 +600,33 @@ export const getAvailableOrders = async (req, res) => {
 // ACCEPT ORDER
 // PUT /api/rider/accept/:orderId
 // =========================
+/**
+ * Allows a rider to accept a pending order.
+ * - Checks if the rider already has an active order.
+ * - Generates a delivery OTP for the order.
+ */
 export const acceptOrder = async (req, res) => {
     try {
         const { orderId } = req.params;
-        const order = await Order.findOne({ _id: orderId, status: "pending", rider: null });
+
+        // Check if rider already has an active order
+        const activeOrder = await Order.findOne({
+            rider: req.rider._id,
+            status: { $in: ['accepted', 'picked_up', 'on_the_way'] }
+        });
+        if (activeOrder) {
+            return res.status(400).json({ message: "You already have an active order. Complete it first." });
+        }
+
+        const order = await Order.findOne({
+            _id: orderId,
+            status: "pending",
+            $or: [
+                { rider: null },
+                { rider: req.rider._id }
+            ],
+            rejectedBy: { $ne: req.rider._id }
+        });
 
         if (!order) {
             return res.status(404).json({ message: "Order not available or already accepted" });
@@ -565,6 +649,19 @@ export const acceptOrder = async (req, res) => {
         });
         await order.save();
 
+        // Emit status update
+        if (req.io) {
+            req.io.emit('order_status_update', { orderId: order._id, status: order.status, riderId: req.rider._id });
+            req.io.emit('order_response', {
+                action: 'accepted',
+                orderId: order._id,
+                orderCode: order.orderId,
+                riderId: req.rider._id,
+                riderName: req.rider.name,
+                status: order.status
+            });
+        }
+
         res.json({
             success: true,
             message: "Order accepted successfully",
@@ -575,21 +672,94 @@ export const acceptOrder = async (req, res) => {
     }
 };
 // =========================
+// REJECT ORDER
+// PUT /api/rider/reject/:orderId
+// =========================
+/**
+ * Lets a rider reject a new order notification.
+ * Rejected order stays pending for other riders.
+ */
+export const rejectOrder = async (req, res) => {
+    try {
+        const { orderId } = req.params;
+
+        const order = await Order.findOne({
+            _id: orderId,
+            status: "pending",
+            $or: [
+                { rider: null },
+                { rider: req.rider._id }
+            ]
+        });
+
+        if (!order) {
+            return res.status(404).json({ message: "Order not available" });
+        }
+
+        order.rejectedBy = order.rejectedBy || [];
+        const alreadyRejected = order.rejectedBy.some(
+            (id) => String(id) === String(req.rider._id)
+        );
+        if (!alreadyRejected) {
+            order.rejectedBy.push(req.rider._id);
+        }
+
+        // If the order was specifically assigned to this rider, release it back to the pool
+        if (order.rider && String(order.rider) === String(req.rider._id)) {
+            order.rider = null;
+        }
+
+        order.history = order.history || [];
+        order.history.push({
+            status: 'rejected_by_rider',
+            timestamp: new Date(),
+            updatedBy: req.rider._id,
+            updatedByModel: 'Rider'
+        });
+
+        await order.save();
+
+        if (req.io) {
+            req.io.emit('order_response', {
+                action: 'rejected',
+                orderId: order._id,
+                orderCode: order.orderId,
+                riderId: req.rider._id,
+                riderName: req.rider.name,
+                status: order.status
+            });
+        }
+
+        res.json({
+            success: true,
+            message: "Order rejected successfully"
+        });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+// =========================
 // PICK UP ORDER
 // PUT /api/rider/pickup/:orderId
 // =========================
+/**
+ * Updates order status to 'picked_up' when the rider collects the items.
+ */
 export const pickUpOrder = async (req, res) => {
     try {
         const { orderId } = req.params;
 
-        const order = await Order.findById(orderId);
+        const order = await Order.findOne({ _id: orderId, rider: req.rider._id });
         if (!order) {
-            return res.status(404).json({ message: "Order not found" });
+            return res.status(404).json({ message: "Order not found or not assigned to you" });
+        }
+
+        if (order.status !== "accepted") {
+            return res.status(400).json({ message: "Only accepted orders can be picked up" });
         }
 
         order.status = "picked_up";
         order.pickedUpAt = new Date();
-        order.rider = req.rider._id;
 
         // Add to history
         order.history = order.history || [];
@@ -600,6 +770,11 @@ export const pickUpOrder = async (req, res) => {
             updatedByModel: 'Rider'
         });
         await order.save();
+
+        // Emit status update
+        if (req.io) {
+            req.io.emit('order_status_update', { orderId: order._id, status: order.status });
+        }
 
         res.json({
             success: true,
@@ -614,13 +789,20 @@ export const pickUpOrder = async (req, res) => {
 // START DELIVERY
 // PUT /api/rider/start-delivery/:orderId
 // =========================
+/**
+ * Updates order status to 'on_the_way' when the rider starts the journey to the customer.
+ */
 export const startDelivery = async (req, res) => {
     try {
         const { orderId } = req.params;
 
-        const order = await Order.findById(orderId);
+        const order = await Order.findOne({ _id: orderId, rider: req.rider._id });
         if (!order) {
-            return res.status(404).json({ message: "Order not found" });
+            return res.status(404).json({ message: "Order not found or not assigned to you" });
+        }
+
+        if (order.status !== "picked_up") {
+            return res.status(400).json({ message: "Order must be picked up before starting delivery" });
         }
 
         order.status = "on_the_way";
@@ -636,6 +818,11 @@ export const startDelivery = async (req, res) => {
         });
         await order.save();
 
+        // Emit status update
+        if (req.io) {
+            req.io.emit('order_status_update', { orderId: order._id, status: order.status });
+        }
+
         res.json({
             success: true,
             message: "Delivery started",
@@ -649,14 +836,21 @@ export const startDelivery = async (req, res) => {
 // VERIFY OTP & COMPLETE DELIVERY
 // POST /api/rider/verify-otp/:orderId
 // =========================
+/**
+ * Completes the delivery by verifying the OTP provided by the customer.
+ */
 export const verifyOTPAndDeliver = async (req, res) => {
     try {
         const { orderId } = req.params;
         const { otp } = req.body;
 
-        const order = await Order.findById(orderId);
+        const order = await Order.findOne({ _id: orderId, rider: req.rider._id });
         if (!order) {
-            return res.status(404).json({ message: "Order not found" });
+            return res.status(404).json({ message: "Order not found or not assigned to you" });
+        }
+
+        if (order.status !== "on_the_way") {
+            return res.status(400).json({ message: "Order is not out for delivery" });
         }
 
         if (order.deliveryOTP !== otp) {
@@ -677,6 +871,11 @@ export const verifyOTPAndDeliver = async (req, res) => {
         });
         await order.save();
 
+        // Emit status update
+        if (req.io) {
+            req.io.emit('order_status_update', { orderId: order._id, status: order.status });
+        }
+
         res.json({
             success: true,
             message: "Order delivered successfully",
@@ -687,7 +886,9 @@ export const verifyOTPAndDeliver = async (req, res) => {
     }
 };
 
-// Get rider profile
+/**
+ * Fetches the full profile of the logged-in rider, including document URLs.
+ */
 export const getRiderProfile = async (req, res) => {
     try {
         // Optimize: Exclude heavy binary files
@@ -731,7 +932,9 @@ export const getRiderProfile = async (req, res) => {
     }
 };
 
-// Upload profile photo
+/**
+ * Uploads and updates the rider's profile photo.
+ */
 export const uploadProfilePhoto = async (req, res) => {
     try {
         if (!req.file) {
@@ -760,7 +963,9 @@ export const uploadProfilePhoto = async (req, res) => {
     }
 };
 
-// Get profile photo
+/**
+ * Serves the rider's profile photo (redirects to Cloudinary or serves binary).
+ */
 export const getProfilePhoto = async (req, res) => {
     try {
         const rider = await Rider.findById(req.params.id).select('profilePhoto');
@@ -772,14 +977,32 @@ export const getProfilePhoto = async (req, res) => {
             return res.redirect(rider.profilePhoto);
         }
 
-        res.set('Content-Type', 'image/jpeg'); // Adjust based on your image type
-        res.send(rider.profilePhoto);
+        let imageBuffer = rider.profilePhoto;
+        let contentType = 'image/jpeg';
+
+        // Handle Base64 strings
+        if (typeof rider.profilePhoto === 'string') {
+            if (rider.profilePhoto.startsWith('data:')) {
+                const matches = rider.profilePhoto.match(/^data:(.+);base64,(.+)$/);
+                if (matches) {
+                    contentType = matches[1];
+                    imageBuffer = Buffer.from(matches[2], 'base64');
+                }
+            } else {
+                imageBuffer = Buffer.from(rider.profilePhoto, 'base64');
+            }
+        }
+
+        res.set('Content-Type', contentType);
+        res.send(imageBuffer);
     } catch (error) {
         res.status(500).json({ message: error.message });
     }
 };
 
-// Get rider documents (images)
+/**
+ * Returns the URLs for the rider's uploaded documents.
+ */
 export const getRiderDocumentImages = async (req, res) => {
     try {
         // Optimize: We don't need to fetch the actual images to generate URLs
@@ -805,7 +1028,9 @@ export const getRiderDocumentImages = async (req, res) => {
     }
 };
 
-// Upload rider documents
+/**
+ * Uploads multiple documents for the rider.
+ */
 export const uploadRiderDocuments = async (req, res) => {
     try {
         const riderId = req.user.id;
@@ -832,6 +1057,16 @@ export const uploadRiderDocuments = async (req, res) => {
 
         const rider = await Rider.findByIdAndUpdate(riderId, updateData, { new: true });
 
+        // Emit real-time location update for tracking
+        if (req.io) {
+            req.io.emit('rider_location_update', {
+                riderId: rider._id,
+                Location: rider.Location,
+                direction: rider.direction,
+                coordinates: rider.currentLocation?.coordinates ? { longitude: rider.currentLocation.coordinates[0], latitude: rider.currentLocation.coordinates[1] } : null
+            });
+        }
+
         res.json({
             success: true,
             message: "Documents uploaded successfully"
@@ -841,7 +1076,9 @@ export const uploadRiderDocuments = async (req, res) => {
     }
 };
 
-// Get specific document image
+/**
+ * Serves a specific document image based on the document type (e.g., 'Aadhar').
+ */
 export const getDocumentImage = async (req, res) => {
     try {
         const { docType, id } = req.params;
@@ -856,14 +1093,32 @@ export const getDocumentImage = async (req, res) => {
             return res.redirect(rider.documents[docType]);
         }
 
-        res.set('Content-Type', 'image/jpeg'); // Adjust based on your image type
-        res.send(rider.documents[docType]);
+        let imageBuffer = rider.documents[docType];
+        let contentType = 'image/jpeg';
+
+        // Handle Base64 strings
+        if (typeof rider.documents[docType] === 'string') {
+            if (rider.documents[docType].startsWith('data:')) {
+                const matches = rider.documents[docType].match(/^data:(.+);base64,(.+)$/);
+                if (matches) {
+                    contentType = matches[1];
+                    imageBuffer = Buffer.from(matches[2], 'base64');
+                }
+            } else {
+                imageBuffer = Buffer.from(rider.documents[docType], 'base64');
+            }
+        }
+
+        res.set('Content-Type', contentType);
+        res.send(imageBuffer);
     } catch (error) {
         res.status(500).json({ message: error.message });
     }
 };
 
-// Get dashboard statistics
+/**
+ * Calculates and returns statistics for the rider dashboard (earnings, order counts).
+ */
 export const getDashboardStats = async (req, res) => {
     try {
         const riderId = req.user.id;
@@ -939,7 +1194,9 @@ export const getDashboardStats = async (req, res) => {
     }
 };
 
-// Get rider earnings
+/**
+ * Calculates detailed earnings information, including commission and transaction history.
+ */
 export const getRiderEarnings = async (req, res) => {
     try {
         const riderId = req.user.id;
@@ -982,7 +1239,9 @@ export const getRiderEarnings = async (req, res) => {
     }
 };
 
-// Get rider documents status
+/**
+ * Returns the status of rider documents (uploaded/not uploaded) and their details.
+ */
 export const getRiderDocuments = async (req, res) => {
     try {
         // Optimize: Select only text fields, exclude binary images
@@ -1018,6 +1277,123 @@ export const getRiderDocuments = async (req, res) => {
                 documents // Include documents in rider object as well
             },
             documents
+        });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+
+/**
+ * Mark rider as online and broadcast their status via Socket.IO
+ */
+export const riderOnline = async (req, res) => {
+    try {
+        let riderId;
+        if (req.rider) {
+            riderId = req.rider._id;
+        } else if (req.user && req.user.id) {
+            riderId = req.user.id;
+        } else {
+            return res.status(401).json({ message: "Unauthorized" });
+        }
+
+        const { latitude, longitude } = req.body;
+
+        // Update rider status to online
+        const rider = await Rider.findByIdAndUpdate(
+            riderId,
+            {
+                isOnline: true,
+                isAvailable: true,
+                lastOnlineAt: new Date(),
+                ...(latitude && longitude && {
+                    currentLocation: {
+                        type: "Point",
+                        coordinates: [longitude, latitude]
+                    }
+                })
+            },
+            { new: true }
+        );
+
+        // Broadcast rider coming online via Socket.IO
+        if (req.io) {
+            const coords = latitude && longitude
+                ? { latitude, longitude }
+                : (rider.currentLocation?.coordinates ? { longitude: rider.currentLocation.coordinates[0], latitude: rider.currentLocation.coordinates[1] } : null);
+
+            req.io.emit('rider_online', {
+                riderId: rider._id,
+                name: rider.name,
+                phone: rider.phone,
+                location: rider.Location,
+                coordinates: coords,
+                timestamp: new Date(),
+                message: `${rider.name} is now online 🟢`
+            });
+        }
+
+        res.json({
+            success: true,
+            message: `${rider.name} is ONLINE 🟢`,
+            rider: {
+                id: rider._id,
+                name: rider.name,
+                phone: rider.phone,
+                isOnline: rider.isOnline,
+                isAvailable: rider.isAvailable,
+                location: rider.Location,
+                lastOnlineAt: rider.lastOnlineAt
+            }
+        });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+/**
+ * Mark rider as offline and broadcast their status via Socket.IO
+ */
+export const riderOffline = async (req, res) => {
+    try {
+        let riderId;
+        if (req.rider) {
+            riderId = req.rider._id;
+        } else if (req.user && req.user.id) {
+            riderId = req.user.id;
+        } else {
+            return res.status(401).json({ message: "Unauthorized" });
+        }
+
+        const rider = await Rider.findByIdAndUpdate(
+            riderId,
+            {
+                isOnline: false,
+                isAvailable: false
+            },
+            { new: true }
+        );
+
+        // Broadcast rider going offline via Socket.IO
+        if (req.io) {
+            req.io.emit('rider_offline', {
+                riderId: rider._id,
+                name: rider.name,
+                timestamp: new Date(),
+                message: `${rider.name} is now offline 🔴`
+            });
+        }
+
+        res.json({
+            success: true,
+            message: `${rider.name} is OFFLINE 🔴`,
+            rider: {
+                id: rider._id,
+                name: rider.name,
+                isOnline: rider.isOnline,
+                isAvailable: rider.isAvailable
+            }
         });
     } catch (error) {
         res.status(500).json({ message: error.message });

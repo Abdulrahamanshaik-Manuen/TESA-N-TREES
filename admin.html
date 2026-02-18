@@ -5,208 +5,113 @@
     <meta charset="UTF-8">
     <title>Admin Approval - Teas & Trees</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-            font-family: Arial, sans-serif;
-        }
-
-        body {
-            background: #f6f7fb;
-            padding: 24px;
-        }
-
-        .container {
-            max-width: 900px;
-            margin: 0 auto;
-            background: #fff;
-            border-radius: 10px;
-            padding: 20px;
-            border: 1px solid #e6e6e6;
-        }
-
-        h1 {
-            text-align: center;
-            margin-bottom: 16px;
-            font-size: 1.5rem;
-        }
-
-        .section {
-            margin-top: 20px;
-        }
-
-        .form-group {
-            margin-bottom: 12px;
-        }
-
-        label {
-            display: block;
-            font-weight: bold;
-            margin-bottom: 6px;
-        }
-
-        input,
-        button {
-            width: 100%;
-            padding: 10px;
-            border: 1px solid #ddd;
-            border-radius: 6px;
-        }
-
-        button {
-            background: #2563eb;
-            color: white;
-            border: none;
-            cursor: pointer;
-            font-weight: bold;
-        }
-
-        button:hover {
-            background: #1e4fd6;
-        }
-
-        .message {
-            padding: 10px;
-            margin-top: 10px;
-            border-radius: 6px;
-        }
-
-        .success {
-            background: #d4edda;
-            color: #155724;
-        }
-
-        .error {
-            background: #f8d7da;
-            color: #721c24;
-        }
-
-        .rider-card {
-            border: 1px solid #e6e6e6;
-            padding: 14px;
-            border-radius: 8px;
-            margin-top: 10px;
-            background: #fafafa;
-        }
-
-        .rider-actions {
-            margin-top: 10px;
-            display: flex;
-            gap: 8px;
-        }
-
-        .btn-approve {
-            background: #16a34a;
-        }
-
-        .btn-reject {
-            background: #dc2626;
-        }
-
-        .btn-approve:hover {
-            background: #14813b;
-        }
-
-        .btn-reject:hover {
-            background: #b91c1c;
-        }
-
-        .toolbar {
-            display: flex;
-            gap: 8px;
-            margin-top: 10px;
-        }
-    </style>
 </head>
 
 <body>
-    <div class="container">
-        <h1>Admin Approval Panel</h1>
+    <h1>Admin Approval Panel</h1>
 
-        <div id="admin-login" class="section">
-            <h3>Login</h3>
-            <form id="adminLoginForm">
-                <div class="form-group">
-                    <label>Email</label>
-                    <input name="email" type="email" required>
-                </div>
-                <div class="form-group">
-                    <label>Password</label>
-                    <input name="password" type="password" required>
-                </div>
-                <button type="submit">Login</button>
-            </form>
-            <div id="adminLoginMessage"></div>
-        </div>
+    <div id="admin-dashboard">
+        <div style="border: 1px solid #ccc; padding: 15px; margin-bottom: 20px; background: #f9f9f9;">
+            <h3>Place New Order</h3>
+            <input id="orderPickup" placeholder="Pickup Location" style="margin: 5px 0; padding: 5px; width: 200px;">
+            <input id="orderDrop" placeholder="Drop Location" style="margin: 5px 0; padding: 5px; width: 200px;">
+            <input id="orderItems" placeholder="Items (e.g. Tea)" style="margin: 5px 0; padding: 5px; width: 200px;">
+            <input id="orderAmount" type="number" placeholder="Amount"
+                style="margin: 5px 0; padding: 5px; width: 100px;">
+            <button onclick="placeOrder()" style="padding: 5px 15px; cursor: pointer;">Place Order</button>
 
-        <div id="admin-dashboard" class="section" style="display:none;">
-            <div class="toolbar">
-                <button onclick="loadPendingRiders()">Refresh Pending</button>
-                <button onclick="logoutAdmin()">Logout</button>
+            <div style="margin-top: 15px; border-top: 1px solid #eee; padding-top: 10px;">
+                <strong>Quick Default Orders:</strong><br>
+                <button onclick="placeOrder('Tea Stall #1', 'Tech Park Gate 1', 'Masala Chai (x2)', 40)"
+                    style="margin: 5px; cursor: pointer; background: #e0f2fe; border: 1px solid #7dd3fc; padding: 5px;">â˜•
+                    Tea to Tech Park</button>
+                <button onclick="placeOrder('Cafe Central', 'Blue Heights Apts', 'Cold Coffee & Sandwich', 180)"
+                    style="margin: 5px; cursor: pointer; background: #f0fdf4; border: 1px solid #86efac; padding: 5px;">ðŸ¥ª
+                    Lunch to Apts</button>
             </div>
-            <div id="ridersList" class="section"></div>
-            <div id="adminMessage"></div>
         </div>
+        <button onclick="loadPendingRiders()">Refresh Pending</button>
+        <div id="adminMessage"></div>
+        <div id="orderLiveFeed" style="margin-top: 10px; padding: 10px; background: #f8fafc; border: 1px solid #ddd; border-radius: 8px;">
+            <strong>Live Order Events</strong>
+            <div id="orderLiveFeedItems" style="margin-top: 8px; font-size: 14px; color: #334155;">No events yet.</div>
+        </div>
+        <hr>
+        <div id="ridersList"></div>
     </div>
 
+    <script src="/socket.io/socket.io.js"></script>
     <script>
-        let adminToken = localStorage.getItem('adminToken');
+        const socket = io();
 
-        if (adminToken) {
-            showDashboard();
-            loadPendingRiders();
-        }
-
-        document.getElementById('adminLoginForm').addEventListener('submit', async function (e) {
-            e.preventDefault();
-            const formData = new FormData(this);
-            const data = Object.fromEntries(formData);
-            const messageDiv = document.getElementById('adminLoginMessage');
-
-            try {
-                const response = await fetch('/api/admin/login', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(data)
-                });
-
-                const result = await response.json();
-
-                if (response.ok) {
-                    adminToken = result.token;
-                    localStorage.setItem('adminToken', adminToken);
-                    showDashboard();
-                    loadPendingRiders();
-                    messageDiv.innerHTML = `<div class="message success">${result.message}</div>`;
-                } else {
-                    messageDiv.innerHTML = `<div class="message error">${result.message}</div>`;
-                }
-            } catch (error) {
-                messageDiv.innerHTML = `<div class="message error">Network error. Please try again.</div>`;
-            }
+        socket.on('connect', () => {
+            socket.emit('register_admin');
+            addOrderEvent('Connected to live order channel');
         });
 
-        function showDashboard() {
-            document.getElementById('admin-login').style.display = 'none';
-            document.getElementById('admin-dashboard').style.display = 'block';
+        socket.on('new_order', (order) => {
+            addOrderEvent(`Order created: ${order.orderId} (${order.pickupLocation} -> ${order.dropLocation})`);
+        });
+
+        socket.on('order_response', (payload) => {
+            if (payload.action === 'accepted') {
+                addOrderEvent(`Accepted: ${payload.orderCode} by ${payload.riderName}`);
+            } else if (payload.action === 'rejected') {
+                addOrderEvent(`Rejected: ${payload.orderCode} by ${payload.riderName}`);
+            }
+
+            requestAdminDecision(payload);
+        });
+
+        function addOrderEvent(message) {
+            const list = document.getElementById('orderLiveFeedItems');
+            const timestamp = new Date().toLocaleTimeString();
+            const row = `<div style="padding:4px 0; border-bottom: 1px dashed #e2e8f0;">[${timestamp}] ${message}</div>`;
+            if (list.innerHTML === 'No events yet.') {
+                list.innerHTML = row;
+            } else {
+                list.innerHTML = row + list.innerHTML;
+            }
         }
+
+        function requestAdminDecision(payload) {
+            if (!payload || !payload.orderId || !payload.riderId) return;
+
+            const orderLabel = payload.orderCode || payload.orderId;
+            const riderLabel = payload.riderName || payload.riderId;
+            const approved = window.confirm(
+                `Rider ${riderLabel} marked ${orderLabel} as ${payload.action}. Click OK to accept rider response, Cancel to reject.`
+            );
+
+            const decision = approved ? 'accepted' : 'rejected';
+            socket.emit('admin_order_decision', {
+                orderId: payload.orderId,
+                orderCode: payload.orderCode,
+                riderId: payload.riderId,
+                riderName: payload.riderName,
+                riderAction: payload.action,
+                decision
+            });
+
+            addOrderEvent(`Admin ${decision} rider response for ${orderLabel}`);
+        }
+
+        loadPendingRiders();
 
         async function loadPendingRiders() {
             try {
                 const response = await fetch('/api/admin/riders/pending', {
-                    headers: { 'Authorization': `Bearer ${adminToken}` }
+                    credentials: 'include'
                 });
 
                 const data = await response.json();
                 if (response.ok) {
                     displayRiders(data.riders || []);
                 } else {
-                    document.getElementById('adminMessage').innerHTML = `<div class="message error">${data.message}</div>`;
+                    document.getElementById('adminMessage').innerHTML = `Error: ${data.message}`;
                 }
             } catch (error) {
-                document.getElementById('adminMessage').innerHTML = `<div class="message error">Error loading riders</div>`;
+                document.getElementById('adminMessage').innerHTML = `Error loading riders`;
             }
         }
 
@@ -219,15 +124,15 @@
             }
 
             container.innerHTML = riders.map(rider => `
-                <div class="rider-card">
+                <div style="border:1px solid #ccc; padding:10px; margin:10px 0;">
                     <strong>${rider.name}</strong>
                     <div>Phone: ${rider.phone}</div>
                     <div>Email: ${rider.email || 'N/A'}</div>
                     <div>Location: ${rider.Location}</div>
                     <div>Status: ${rider.verificationStatus}</div>
-                    <div class="rider-actions">
-                        <button class="btn-approve" onclick="verifyRider('${rider._id}', 'approved')">Approve</button>
-                        <button class="btn-reject" onclick="verifyRider('${rider._id}', 'rejected')">Reject</button>
+                    <div style="margin-top:5px;">
+                        <button onclick="verifyRider('${rider._id}', 'approved')">Approve</button>
+                        <button onclick="verifyRider('${rider._id}', 'rejected')">Reject</button>
                     </div>
                 </div>
             `).join('');
@@ -240,31 +145,48 @@
                 const response = await fetch(`/api/admin/riders/${riderId}/verify`, {
                     method: 'PUT',
                     headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${adminToken}`
+                        'Content-Type': 'application/json'
                     },
+                    credentials: 'include',
                     body: JSON.stringify({ status, comments })
                 });
 
                 const data = await response.json();
 
                 if (response.ok) {
-                    document.getElementById('adminMessage').innerHTML = `<div class="message success">${data.message}</div>`;
+                    document.getElementById('adminMessage').innerHTML = `Success: ${data.message}`;
                     loadPendingRiders();
                 } else {
-                    document.getElementById('adminMessage').innerHTML = `<div class="message error">${data.message}</div>`;
+                    document.getElementById('adminMessage').innerHTML = `Error: ${data.message}`;
                 }
             } catch (error) {
-                document.getElementById('adminMessage').innerHTML = `<div class="message error">Network error</div>`;
+                document.getElementById('adminMessage').innerHTML = `Network error`;
             }
         }
 
-        function logoutAdmin() {
-            adminToken = null;
-            localStorage.removeItem('adminToken');
-            document.getElementById('admin-login').style.display = 'block';
-            document.getElementById('admin-dashboard').style.display = 'none';
-            document.getElementById('adminLoginMessage').innerHTML = `<div class="message success">Logged out successfully</div>`;
+        async function placeOrder(p, d, i, a) {
+            const pickup = p || document.getElementById('orderPickup').value;
+            const drop = d || document.getElementById('orderDrop').value;
+            const items = i || document.getElementById('orderItems').value;
+            const amount = a || document.getElementById('orderAmount').value;
+
+            if (!pickup || !drop || !items || !amount) {
+                alert("Please fill all fields or use a Quick Order button");
+                return;
+            }
+
+            const response = await fetch('/api/admin/create-order', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ pickup, drop, items, amount })
+            });
+
+            if (response.ok) {
+                document.getElementById('adminMessage').innerHTML = `<div style="color: green; margin-top: 10px;">Order Placed: ${items} to ${drop}</div>`;
+            } else {
+                document.getElementById('adminMessage').innerHTML = `<div style="color: red; margin-top: 10px;">Failed to place order</div>`;
+            }
         }
     </script>
 </body>

@@ -1,4 +1,4 @@
-import express from 'express';
+﻿import express from 'express';
 import cors from 'cors';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
@@ -16,6 +16,30 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const httpServer = createServer(app);
+const riderSocketMap = new Map();
+
+const addRiderSocket = (riderId, socketId) => {
+    if (!riderSocketMap.has(riderId)) {
+        riderSocketMap.set(riderId, new Set());
+    }
+    riderSocketMap.get(riderId).add(socketId);
+};
+
+const removeRiderSocket = (riderId, socketId) => {
+    const sockets = riderSocketMap.get(riderId);
+    if (!sockets) return;
+    sockets.delete(socketId);
+    if (sockets.size === 0) {
+        riderSocketMap.delete(riderId);
+    }
+};
+
+const emitToRider = (riderId, eventName, payload) => {
+    const sockets = riderSocketMap.get(riderId);
+    if (!sockets || sockets.size === 0) return false;
+    sockets.forEach((socketId) => io.to(socketId).emit(eventName, payload));
+    return true;
+};
 // Initialize Socket.IO for real-time communication
 const io = new Server(httpServer, {
     cors: {
@@ -27,22 +51,31 @@ const io = new Server(httpServer, {
 
 // Socket.IO Connection Handler
 io.on('connection', (socket) => {
-    console.log(`✅ Client connected: ${socket.id}`);
 
-    // Send a welcome message to the connected client
-    socket.emit('welcome', { message: 'Welcome to Teas and Trees WebSocket', socketId: socket.id });
+    socket.on('register_rider', (payload = {}) => {
+        const riderId = String(payload.riderId || '').trim();
+        if (!riderId) return;
+        socket.data.riderId = riderId;
+        addRiderSocket(riderId, socket.id);
+    });
+
+    socket.on('admin_order_decision', (payload = {}) => {
+        const riderId = String(payload.riderId || '').trim();
+        if (!riderId) return;
+
+        emitToRider(riderId, 'admin_order_decision', {
+            ...payload,
+            decidedAt: new Date().toISOString()
+        });
+    });
 
     // Listen for disconnection
     socket.on('disconnect', () => {
-        console.log(`❌ Client disconnected: ${socket.id}`);
-    });
-
-    // Example: Listen for custom messages from clients
-    socket.on('message', (data) => {
-        console.log(`📨 Message from ${socket.id}:`, data);
+        if (socket.data?.riderId) {
+            removeRiderSocket(socket.data.riderId, socket.id);
+        }
     });
 });
-
 // Modern Express middleware setup
 app.use(cors({
     origin: process.env.NODE_ENV === 'production' ? process.env.FRONTEND_URL : '*',
@@ -56,7 +89,7 @@ app.use(express.urlencoded({ extended: true }));
 app.use((req, res, next) => {
     const sensitivePaths = ['/node_modules', '/.env', '/Server', '/config', '/Controllers', '/models', '/Routes', '/utils'];
     if (sensitivePaths.some(path => req.path.startsWith(path) || req.path === '/.env')) {
-        return res.status(403).send('Access Denied');
+        return res.status(403).type('text/plain; charset=utf-8').send('Access Denied');
     }
     next();
 });
@@ -74,64 +107,28 @@ app.use(express.static(path.resolve(__dirname, '../'), {
 
 // Health check endpoint
 app.get('/health', (req, res) => {
-    res.json({ status: 'Server is running ✅', port: process.env.PORT || 3000 });
+    res.type('application/json; charset=utf-8').json({ status: 'Server is running', port: process.env.PORT || 3000 });
 });
 
-// Socket.IO test page
-app.get('/socket-test', (req, res) => {
-    res.send(`
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <title>Socket.IO Test</title>
-            <script src="https://cdn.socket.io/4.5.4/socket.io.js"></script>
-        </head>
-        <body>
-            <h1>Socket.IO Connection Test</h1>
-            <div id="status">Connecting...</div>
-            <div id="messages"></div>
-            <script>
-                const socket = io();
-                const statusDiv = document.getElementById('status');
-                const messagesDiv = document.getElementById('messages');
-                
-                socket.on('connect', () => {
-                    statusDiv.innerHTML = '✅ Connected! Socket ID: ' + socket.id;
-                    messagesDiv.innerHTML += '<p>✅ Connection established</p>';
-                });
-                
-                socket.on('welcome', (data) => {
-                    messagesDiv.innerHTML += '<p>Welcome message: ' + JSON.stringify(data) + '</p>';
-                });
-                
-                socket.on('disconnect', () => {
-                    statusDiv.innerHTML = '❌ Disconnected';
-                });
-                
-                socket.on('connect_error', (error) => {
-                    statusDiv.innerHTML = '❌ Connection Error: ' + error.message;
-                });
-            </script>
-        </body>
-        </html>
-    `);
-});
 
 // Route to serve the main landing page
 app.get('/', (req, res) => {
+    res.type('text/html; charset=utf-8');
     res.sendFile(path.resolve(__dirname, '../index.html'));
 });
 
 app.get('/riderDashboard', (req, res) => {
+    res.type('text/html; charset=utf-8');
     res.sendFile(path.resolve(__dirname, '../riderDashboard.html'));
 });
 
 app.get('/admin', (req, res) => {
     const adminPath = path.resolve(__dirname, '../admin.html');
     if (fs.existsSync(adminPath)) {
+        res.type('text/html; charset=utf-8');
         res.sendFile(adminPath);
     } else {
-        res.status(404).send('Admin dashboard file not found');
+        res.status(404).type('text/plain; charset=utf-8').send('Admin dashboard file not found');
     }
 });
 
@@ -141,10 +138,11 @@ app.get('/adminDashboard', (req, res) => {
 
     // Check if file exists before sending
     if (fs.existsSync(adminPath)) {
+        res.type('text/html; charset=utf-8');
         res.sendFile(adminPath);
     } else {
         console.error('Admin dashboard file not found at:', adminPath);
-        res.status(404).send('Admin dashboard file not found');
+        res.status(404).type('text/plain; charset=utf-8').send('Admin dashboard file not found');
     }
 });
 
@@ -169,13 +167,13 @@ const startServer = async () => {
         // Handle "Address in use" error gracefully
         server.on('error', (e) => {
             if (e.code === 'EADDRINUSE') {
-                console.error(`\n🔴 Port ${PORT} is already in use! Please stop the other server.`);
+                console.error(`Port ${PORT} is already in use! Please stop the other server.`);
                 process.exit(1);
             }
         });
     } catch (error) {
         // This catch block will now properly handle any error during startup
-        console.error('🔴 Failed to start server:', error);
+        console.error(' Failed to start server:', error);
     }
 };
 

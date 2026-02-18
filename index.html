@@ -599,6 +599,7 @@
                 const response = await fetch('/api/rider/login', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
                     body: JSON.stringify({ phone, action: 'send_otp' })
                 });
 
@@ -637,13 +638,13 @@
                 const response = await fetch('/api/rider/login', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
                     body: JSON.stringify({ phone, otp })
                 });
 
                 const result = await response.json();
 
                 if (response.ok) {
-                    localStorage.setItem('riderToken', result.token);
                     messageDiv.innerHTML = `<div class="message success">${result.message}</div>`;
 
                     setTimeout(() => {
@@ -657,13 +658,7 @@
             }
         }
 
-        window.onload = function () {
-            const token = localStorage.getItem('riderToken');
-            if (token) {
-                // Optionally redirect to dashboard if token exists
-                // window.location.href = '/riderDashboard';
-            }
-        };
+        window.onload = function () { };
     </script>
 </body>
 

@@ -68,7 +68,12 @@ const riderSchema = new mongoose.Schema({
         }
     },
     isActive: { type: Boolean, default: true },
-    totalDeliveries: { type: Number, default: 0 }
+    totalDeliveries: { type: Number, default: 0 },
+    authTokens: [{
+        tokenHash: { type: String, required: true },
+        createdAt: { type: Date, default: Date.now },
+        lastUsedAt: { type: Date, default: Date.now }
+    }]
 }, { timestamps: true });
 
 export default mongoose.model("Rider", riderSchema);

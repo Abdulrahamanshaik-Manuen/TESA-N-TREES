@@ -1,34 +1,48 @@
 import express from 'express';
 import multer from 'multer';
-import Rider from '../models/rider.js';
 import {
     registerRider,
     loginRider,
+    updateRiderProfile,
+    updateAvailability,
+    toggleOnlineStatus,
+    updateLocation,
+    deleteRiderAccount,
     getMyOrders,
     getAvailableOrders,
     acceptOrder,
+    rejectOrder,
     pickUpOrder,
     startDelivery,
     verifyOTPAndDeliver,
     getRiderProfile,
-    updateRiderProfile,
     uploadProfilePhoto,
     getProfilePhoto,
+    getRiderDocumentImages,
+    uploadRiderDocuments,
+    getDocumentImage,
     getDashboardStats,
-    updateAvailability,
     getRiderEarnings,
     getRiderDocuments,
-    getRiderDocumentImages,
-    getDocumentImage,
-    uploadRiderDocuments,
-    seedRiderHistory,
-    toggleOnlineStatus
+    riderOnline,
+    riderOffline
 } from '../Controllers/riderControllers.js';
 import { authenticateToken, authenticateRider } from '../Middlewares/authMiddleware.js';
 
 const router = express.Router();
-const upload = multer({ storage: multer.memoryStorage() });
 
+// Multer setup for file uploads (Memory Storage)
+const storage = multer.memoryStorage();
+const upload = multer({
+    storage: storage,
+    limits: { fileSize: 10 * 1024 * 1024 } // 10MB limit
+});
+
+// =========================
+// PUBLIC ROUTES
+// =========================
+
+// Register a new rider (with file uploads)
 router.post('/register', upload.fields([
     { name: 'profilePhoto', maxCount: 1 },
     { name: 'selfiePhoto', maxCount: 1 },
@@ -38,33 +52,54 @@ router.post('/register', upload.fields([
     { name: 'Rcnumber', maxCount: 1 }
 ]), registerRider);
 
+// Login
 router.post('/login', loginRider);
 
-// Protected routes (token required)
+// Serve Profile Photo
+router.get('/profile/photo/:id', getProfilePhoto);
+
+// Serve Document Image
+router.get('/documents/:docType/:id', getDocumentImage);
+
+
+// =========================
+// PROTECTED ROUTES (Require Token)
+// =========================
+// Apply authentication middleware to all routes below
 router.use(authenticateToken);
 
+// Profile Management
 router.get('/profile', getRiderProfile);
 router.put('/profile', updateRiderProfile);
 router.post('/profile/photo', upload.single('profilePhoto'), uploadProfilePhoto);
-router.get('/profile/photo/:id', getProfilePhoto);
-router.get('/documents', getRiderDocuments);
-router.get('/documents/images', getRiderDocumentImages);
-router.post('/documents/upload', upload.any(), uploadRiderDocuments);
-router.get('/documents/:docType/:id', getDocumentImage);
+router.delete('/delete', authenticateRider, deleteRiderAccount);
 
-// Approved rider routes only
-router.use(authenticateRider);
+// Document Management
+router.get('/documents', getRiderDocuments); // Returns status/details
+router.get('/document-images', getRiderDocumentImages); // Returns URLs
+router.post('/documents', upload.any(), uploadRiderDocuments); // Upload multiple docs
 
-router.get('/dashboard-stats', getDashboardStats);
-router.put('/availability', updateAvailability);
-router.post('/toggle-online', toggleOnlineStatus);
-router.get('/orders', getMyOrders);
-router.get('/available-orders', getAvailableOrders);
-router.put('/accept/:orderId', acceptOrder);
-router.get('/earnings', getRiderEarnings);
-router.put('/pickup/:orderId', pickUpOrder);
-router.put('/start-delivery/:orderId', startDelivery);
-router.put('/deliver/:orderId', verifyOTPAndDeliver);
-router.post('/seed-history', seedRiderHistory);
+// Status & Availability
+router.put('/availability', authenticateRider, updateAvailability);
+router.post('/toggle-online', authenticateRider, toggleOnlineStatus);
+router.post('/online', authenticateRider, riderOnline);
+router.post('/offline', authenticateRider, riderOffline);
+router.put('/location', authenticateRider, updateLocation);
+
+// Order Management
+router.get('/orders', authenticateRider, getMyOrders);
+router.get('/my-orders', authenticateRider, getMyOrders);
+router.get('/orders/available', authenticateRider, getAvailableOrders);
+router.get('/available-orders', authenticateRider, getAvailableOrders);
+router.put('/accept/:orderId', authenticateRider, acceptOrder);
+router.put('/reject/:orderId', authenticateRider, rejectOrder);
+router.put('/pickup/:orderId', authenticateRider, pickUpOrder);
+router.put('/start-delivery/:orderId', authenticateRider, startDelivery);
+router.post('/verify-otp/:orderId', authenticateRider, verifyOTPAndDeliver);
+
+// Dashboard & Stats
+router.get('/dashboard-stats', authenticateRider, getDashboardStats);
+router.get('/earnings', authenticateRider, getRiderEarnings);
+router.get('/orders/earnings', authenticateRider, getRiderEarnings);
 
 export default router;

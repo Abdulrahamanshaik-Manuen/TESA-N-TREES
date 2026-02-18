@@ -1,4 +1,5 @@
 import Order from "../models/order.js";
+import { getCoordinates, getAddress } from "./geoLocation.js";
 
 // Generate a unique, friendly order ID. e.g., TNT-A1B2C3D4
 const generateOrderId = () => {
@@ -14,13 +15,36 @@ const generateOrderId = () => {
   CUSTOMER → CREATE ORDER
  */
 export const createOrderService = async (customerId, orderData) => {
+    let pickupCoords = orderData.pickupCoordinates;
+    let dropCoords = orderData.dropCoordinates;
+    let pickupLoc = orderData.pickupLocation;
+    let dropLoc = orderData.dropLocation;
+
+    // 1. Forward Geocoding
+    if (!pickupCoords && pickupLoc) {
+        pickupCoords = await getCoordinates(pickupLoc);
+    }
+    if (!dropCoords && dropLoc) {
+        dropCoords = await getCoordinates(dropLoc);
+    }
+
+    // 2. Reverse Geocoding
+    if (!pickupLoc && pickupCoords?.latitude && pickupCoords?.longitude) {
+        pickupLoc = await getAddress(pickupCoords.latitude, pickupCoords.longitude);
+    }
+    if (!dropLoc && dropCoords?.latitude && dropCoords?.longitude) {
+        dropLoc = await getAddress(dropCoords.latitude, dropCoords.longitude);
+    }
+
     const order = await Order.create({
         orderId: `TNT-${generateOrderId()}`, // Add a custom, user-friendly order ID
         customer: customerId,
         items: orderData.items,
         totalAmount: orderData.totalAmount,
-        pickupLocation: orderData.pickupLocation,
-        dropLocation: orderData.dropLocation,
+        pickupLocation: pickupLoc || "Unknown Location",
+        dropLocation: dropLoc || "Unknown Location",
+        pickupCoordinates: pickupCoords,
+        dropCoordinates: dropCoords,
         status: "pending",
         rider: null,
         // Initialize an audit trail for the order
@@ -85,9 +109,7 @@ export const acceptOrderService = async (orderId, riderId) => {
     return order
 }
 
-
 //   RIDER → UPDATE ORDER STATUS
-
 export const updateOrderStatusService = async (
     orderId,
     riderId,

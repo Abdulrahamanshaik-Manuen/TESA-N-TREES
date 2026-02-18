@@ -1,10 +1,11 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Rider Dashboard - Teas & Trees</title>
+    <script src="/socket.io/socket.io.js"></script>
     <style>
         :root {
             --primary: #667eea;
@@ -37,10 +38,13 @@
             justify-content: space-between;
             align-items: center;
             box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+            position: sticky;
+            top: 0;
+            z-index: 100;
         }
 
         .header h1 {
-            font-size: 1.8rem;
+            font-size: 1.5rem;
         }
 
         .header .user-info {
@@ -55,7 +59,6 @@
             border-radius: 50%;
             border: 2px solid white;
             object-fit: cover;
-            background-color: #ddd;
         }
 
         .logout-btn {
@@ -70,29 +73,6 @@
 
         .logout-btn:hover {
             background: rgba(255, 255, 255, 0.3);
-        }
-
-        .status-toggle-btn {
-            padding: 6px 12px;
-            border-radius: 20px;
-            border: none;
-            font-weight: bold;
-            cursor: pointer;
-            margin-right: 10px;
-            transition: all 0.3s ease;
-            font-size: 0.9rem;
-        }
-
-        .status-toggle-btn.online {
-            background-color: #e8f5e9;
-            color: #2e7d32;
-            border: 1px solid #2e7d32;
-        }
-
-        .status-toggle-btn.offline {
-            background-color: #ffebee;
-            color: #c62828;
-            border: 1px solid #c62828;
         }
 
         .container {
@@ -110,8 +90,8 @@
 
         .sidebar {
             background: white;
-            border-radius: 10px;
-            padding: 7px;
+            border-radius: 12px;
+            padding: 20px;
             box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
             height: fit-content;
         }
@@ -121,12 +101,12 @@
         }
 
         .sidebar-menu li {
-            margin-bottom: 1px;
+            margin-bottom: 8px;
         }
 
         .sidebar-menu button {
             width: 100%;
-            padding: 10px 10px;
+            padding: 12px 16px;
             border: none;
             background: none;
             text-align: left;
@@ -222,7 +202,6 @@
             object-fit: cover;
             margin: 0 auto;
             display: block;
-            background-color: #f0f0f0;
         }
 
         .profile-info h3 {
@@ -303,7 +282,8 @@
             color: white;
         }
 
-        .status-in-transit {
+        .status-in-transit,
+        .status-on_the_way {
             background: var(--info);
             color: white;
         }
@@ -419,72 +399,144 @@
             color: #666;
         }
 
-        /* Responsive Utilities */
-        .table-responsive {
+        .toggle-container {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-right: 20px;
+        }
+
+        .switch {
+            position: relative;
+            display: inline-block;
+            width: 50px;
+            height: 24px;
+        }
+
+        .switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+
+        .slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: #ccc;
+            transition: .4s;
+            border-radius: 34px;
+        }
+
+        .slider:before {
+            position: absolute;
+            content: "";
+            height: 16px;
+            width: 16px;
+            left: 4px;
+            bottom: 4px;
+            background-color: white;
+            transition: .4s;
+            border-radius: 50%;
+        }
+
+        input:checked+.slider {
+            background-color: #28a745;
+        }
+
+        input:checked+.slider:before {
+            transform: translateX(26px);
+        }
+
+        /* Modal Styling */
+        #notificationModal {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
             width: 100%;
-            overflow-x: auto;
-            -webkit-overflow-scrolling: touch;
-            margin-top: 15px;
-            border: 1px solid #eee;
-            border-radius: 8px;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.7);
+            backdrop-filter: blur(5px);
+        }
+
+        .modal-content {
+            background-color: #fff;
+            margin: 15% auto;
+            padding: 25px;
+            border-radius: 12px;
+            width: 90%;
+            max-width: 400px;
+            text-align: center;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+            animation: slideDown 0.3s ease-out;
+        }
+
+        @keyframes slideDown {
+            from {
+                transform: translateY(-50px);
+                opacity: 0;
+            }
+
+            to {
+                transform: translateY(0);
+                opacity: 1;
+            }
+        }
+
+        .modal-title {
+            font-size: 1.5em;
+            margin-bottom: 10px;
+            color: #2c3e50;
+        }
+
+        .order-info {
+            margin: 15px 0;
+            text-align: left;
+            background: #f8f9fa;
+            padding: 10px;
+            border-radius: 6px;
+        }
+
+        .btn-group {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 20px;
+        }
+
+        .btn-modal {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: bold;
+            flex: 1;
+            margin: 0 5px;
+            transition: transform 0.1s;
+        }
+
+        .btn-modal:active {
+            transform: scale(0.98);
+        }
+
+        .btn-accept {
+            background-color: #28a745;
+            color: white;
+        }
+
+        .btn-reject {
+            background-color: #dc3545;
+            color: white;
         }
 
         @media (max-width: 768px) {
-            .header {
-                flex-direction: column;
-                text-align: center;
-                padding: 15px;
-                gap: 15px;
-            }
-
-            .header .user-info {
-                width: 100%;
-                justify-content: center;
-                flex-wrap: wrap;
-            }
-
             .dashboard-grid {
                 grid-template-columns: 1fr;
-                gap: 15px;
-            }
-
-            /* Horizontal scrolling sidebar for mobile */
-            .sidebar {
-                position: sticky;
-                top: 0;
-                z-index: 100;
-                overflow-x: auto;
-                white-space: nowrap;
-                padding: 10px;
-                width: 100%;
-            }
-
-            .sidebar-menu {
-                display: flex;
-                gap: 10px;
-                padding-bottom: 5px;
-            }
-
-            .sidebar-menu li {
-                margin-bottom: 0;
-                flex: 0 0 auto;
-            }
-
-            .sidebar-menu button {
-                padding: 8px 16px;
-                border: 1px solid #eee;
-                background: #f8f9fa;
-                font-size: 0.9rem;
-            }
-
-            .sidebar-menu button.active {
-                background: var(--primary);
-                color: white;
-                border-color: var(--primary);
-            }
-
-            .main-content {
-                padding: 15px;
             }
 
             .profile-section {
@@ -493,209 +545,32 @@
             }
 
             .stats-grid {
-                grid-template-columns: repeat(2, 1fr);
-            }
-        }
-
-        @media (max-width: 480px) {
-            .stats-grid {
                 grid-template-columns: 1fr;
             }
 
-            .earnings-summary {
-                grid-template-columns: 1fr;
+            .header {
+                flex-direction: column;
+                gap: 10px;
             }
-        }
 
-        /* Leaflet Map Fix */
-        .leaflet-container {
-            z-index: 1;
-        }
-
-        .btn-sm {
-            padding: 4px 8px;
-            font-size: 0.8rem;
-            margin-right: 5px;
-            margin-bottom: 2px;
-        }
-
-        .route-panel {
-            background: #f8f9fa;
-            padding: 15px;
-            border-radius: 8px;
-            margin-bottom: 15px;
-            border: 1px solid #e9ecef;
-            display: none;
-        }
-
-        .progress-container {
-            margin-bottom: 15px;
-        }
-
-        .progress-label {
-            display: flex;
-            justify-content: space-between;
-            margin-bottom: 5px;
-            font-size: 0.9rem;
-        }
-
-        .progress-bar {
-            height: 8px;
-            background: #e9ecef;
-            border-radius: 4px;
-            overflow: hidden;
-        }
-
-        .progress-fill {
-            height: 100%;
-            background: var(--success);
-            width: 0;
-            transition: width 0.5s ease;
-        }
-
-        /* Map Navigation Styles */
-        .map-wrapper {
-            position: relative;
-            height: 500px;
-            width: 100%;
-            border-radius: 12px;
-            overflow: hidden;
-            border: 1px solid #ddd;
-        }
-
-        .map-nav-controls {
-            position: absolute;
-            bottom: 20px;
-            right: 20px;
-            z-index: 1000;
-            background: rgba(255, 255, 255, 0.9);
-            padding: 10px;
-            border-radius: 50%;
-            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.15);
-            width: 120px;
-            height: 120px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-
-        .nav-pad {
-            position: relative;
-            width: 100%;
-            height: 100%;
-        }
-
-        .nav-btn {
-            position: absolute;
-            width: 30px;
-            height: 30px;
-            border: none;
-            background: var(--primary);
-            color: white;
-            border-radius: 50%;
-            cursor: pointer;
-            font-weight: bold;
-            font-size: 12px;
-            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transition: transform 0.2s;
-        }
-
-        .nav-n {
-            top: 5px;
-            left: 50%;
-            transform: translateX(-50%);
-        }
-
-        .nav-n:hover {
-            transform: translateX(-50%) scale(1.1);
-            background: var(--secondary);
-        }
-
-        .nav-s {
-            bottom: 5px;
-            left: 50%;
-            transform: translateX(-50%);
-        }
-
-        .nav-s:hover {
-            transform: translateX(-50%) scale(1.1);
-            background: var(--secondary);
-        }
-
-        .nav-w {
-            left: 5px;
-            top: 50%;
-            transform: translateY(-50%);
-        }
-
-        .nav-w:hover {
-            transform: translateY(-50%) scale(1.1);
-            background: var(--secondary);
-        }
-
-        .nav-e {
-            right: 5px;
-            top: 50%;
-            transform: translateY(-50%);
-        }
-
-        .nav-e:hover {
-            transform: translateY(-50%) scale(1.1);
-            background: var(--secondary);
-        }
-
-        .nav-center {
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-            width: 40px;
-            height: 40px;
-            background: var(--dark);
-            font-size: 16px;
-        }
-
-        .nav-center:hover {
-            transform: translate(-50%, -50%) scale(1.1);
-            background: #1a252f;
-        }
-
-        .compass-rose {
-            position: absolute;
-            top: 20px;
-            right: 20px;
-            z-index: 1000;
-            width: 50px;
-            height: 50px;
-            background: white;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
-            font-weight: bold;
-            color: var(--danger);
-            border: 2px solid #eee;
-            pointer-events: none;
-        }
-
-        .compass-rose::after {
-            content: 'N';
-            font-size: 20px;
+            .toggle-container {
+                margin-right: 0;
+            }
         }
     </style>
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 
 <body>
     <div class="header">
         <h1>🚴 Rider Dashboard</h1>
         <div class="user-info">
-            <button id="onlineStatusBtn" class="status-toggle-btn offline" onclick="toggleOnlineStatus()">🔴
-                Offline</button>
+            <div class="toggle-container">
+                <span id="onlineStatusText" style="font-size: 0.9rem;">Offline</span>
+                <label class="switch">
+                    <input type="checkbox" id="onlineToggle" onchange="toggleOnline()">
+                    <span class="slider"></span>
+                </label>
+            </div>
             <img src="" alt="Profile" class="profile-avatar" id="headerAvatar">
             <span id="riderName">Loading...</span>
             <button class="logout-btn" onclick="logout()">Logout</button>
@@ -708,11 +583,10 @@
             <div class="sidebar">
                 <ul class="sidebar-menu">
                     <li><button onclick="switchSection('overview')" class="active"><i>📊</i> Overview</button></li>
+                    <li><button onclick="switchSection('profile')"><i>👤</i> My Profile</button></li>
                     <li><button onclick="switchSection('orders')"><i>📦</i> My Orders</button></li>
-                    <li><button onclick="switchSection('maps')"><i>🗺️</i> Live Map</button></li>
                     <li><button onclick="switchSection('earnings')"><i>💰</i> Earnings</button></li>
                     <li><button onclick="switchSection('documents')"><i>📄</i> Documents</button></li>
-                    <li><button onclick="switchSection('profile')"><i>👤</i> My Profile</button></li>
                     <li><button onclick="switchSection('settings')"><i>⚙️</i> Settings</button></li>
                 </ul>
             </div>
@@ -839,50 +713,11 @@
                     </div>
                 </div>
 
-                <!-- Maps Section -->
-                <div id="maps" class="content-section">
-                    <div class="section-header">
-                        <h2>Live Map</h2>
-                        <button class="btn btn-primary" onclick="refreshLocation()">📍 My Location</button>
-                    </div>
-                    <div id="routeInfoPanel" class="route-panel">
-                        <h4>📦 Active Route Summary</h4>
-                        <p><strong>Pickup:</strong> <span id="routePickup">...</span></p>
-                        <p><strong>Delivery:</strong> <span id="routeDelivery">...</span></p>
-                    </div>
-
-                    <div class="map-wrapper">
-                        <div id="mapContainer" style="height: 100%; width: 100%;"></div>
-
-                        <div class="compass-rose" title="North is Up"></div>
-
-                        <div class="map-nav-controls">
-                            <div class="nav-pad">
-                                <button class="nav-btn nav-n" onclick="panMap('north')" title="Pan North">N</button>
-                                <button class="nav-btn nav-w" onclick="panMap('west')" title="Pan West">W</button>
-                                <button class="nav-btn nav-center" onclick="refreshLocation()"
-                                    title="Center Map">📍</button>
-                                <button class="nav-btn nav-e" onclick="panMap('east')" title="Pan East">E</button>
-                                <button class="nav-btn nav-s" onclick="panMap('south')" title="Pan South">S</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
                 <!-- Earnings Section -->
                 <div id="earnings" class="content-section">
                     <div class="section-header">
                         <h2>Earnings & Payments</h2>
                         <button class="btn btn-primary" onclick="requestPayment()">Request Payment</button>
-                    </div>
-
-                    <div style="margin-bottom: 20px;">
-                        <select id="earningsFilter" onchange="loadEarnings()"
-                            style="padding: 8px; border-radius: 6px; border: 1px solid #ddd;">
-                            <option value="week">This Week</option>
-                            <option value="month">This Month</option>
-                            <option value="all">All Time</option>
-                        </select>
                     </div>
 
                     <div class="earnings-summary">
@@ -900,29 +735,7 @@
                         </div>
                         <div class="earning-card">
                             <h4>Commission Rate</h4>
-                            <div class="amount" id="commissionRate">5%</div>
-                        </div>
-                    </div>
-
-                    <div class="earnings-chart">
-                        <h3 style="margin-bottom: 15px;">Earnings Breakdown</h3>
-                        <div class="progress-container">
-                            <div class="progress-label"><span>Delivery Fees</span><span>80%</span></div>
-                            <div class="progress-bar">
-                                <div class="progress-fill" style="width: 80%"></div>
-                            </div>
-                        </div>
-                        <div class="progress-container">
-                            <div class="progress-label"><span>Tips</span><span>15%</span></div>
-                            <div class="progress-bar">
-                                <div class="progress-fill" style="width: 15%; background: var(--warning);"></div>
-                            </div>
-                        </div>
-                        <div class="progress-container">
-                            <div class="progress-label"><span>Incentives</span><span>5%</span></div>
-                            <div class="progress-bar">
-                                <div class="progress-fill" style="width: 5%; background: var(--info);"></div>
-                            </div>
+                            <div class="amount" id="commissionRate">20%</div>
                         </div>
                     </div>
 
@@ -948,7 +761,6 @@
                 <div id="settings" class="content-section">
                     <div class="section-header">
                         <h2>Account Settings</h2>
-                        <button class="btn btn-warning" onclick="seedData()">🛠️ Seed Test Data</button>
                     </div>
 
                     <form id="settingsForm" onsubmit="updateSettings(event)">
@@ -985,44 +797,41 @@
         </div>
     </div>
 
+    <!-- Order Notification Modal -->
+    <div id="notificationModal">
+        <div class="modal-content">
+            <div class="modal-title">📦 New Order Request!</div>
+            <div class="order-info">
+                <p><strong>Order ID:</strong> <span id="modalOrderId"></span></p>
+                <p><strong>Pickup:</strong> <span id="modalPickup"></span></p>
+                <p><strong>Drop:</strong> <span id="modalDrop"></span></p>
+                <p><strong>Amount:</strong> ₹<span id="modalAmount"></span></p>
+            </div>
+            <div class="btn-group">
+                <button class="btn-modal btn-reject" onclick="rejectOrder()">Reject</button>
+                <button class="btn-modal btn-accept" onclick="acceptOrder()">Accept</button>
+            </div>
+        </div>
+    </div>
+
     <script>
+        const socket = io();
+        let currentOrderMongoId = null;
+        let riderId = null;
         let riderData = null;
-        let currentToken = localStorage.getItem('riderToken');
-        let map = null;
-        let marker = null;
+        let locationInterval = null;
+
+        // Socket Connection Handling
+        socket.on('connect', () => {
+            console.log('Connected to server');
+        });
 
         // Initialize dashboard
         window.onload = function () {
-            if (!currentToken) {
-                window.location.href = '/';
-                return;
-            }
             loadRiderProfile();
             loadDashboardStats();
             updateCurrentDate();
         };
-
-        async function setProtectedImage(imgEl, url) {
-            if (!url || !imgEl) return;
-
-            // If it's a public URL (e.g., Cloudinary), set directly to avoid CORS issues
-            if (/^https?:\/\//i.test(url)) {
-                imgEl.src = url;
-                return;
-            }
-
-            // Otherwise, treat as protected API route and fetch with token
-            try {
-                const response = await fetch(url, {
-                    headers: { 'Authorization': `Bearer ${currentToken}` }
-                });
-                if (!response.ok) return;
-                const blob = await response.blob();
-                imgEl.src = URL.createObjectURL(blob);
-            } catch (error) {
-                console.error('Error loading image:', error);
-            }
-        }
 
         function updateCurrentDate() {
             const now = new Date();
@@ -1048,12 +857,6 @@
                 case 'orders':
                     loadOrders();
                     break;
-                case 'maps':
-                    setTimeout(() => {
-                        initMap();
-                        if (map) map.invalidateSize();
-                    }, 100);
-                    break;
                 case 'earnings':
                     loadEarnings();
                     break;
@@ -1066,28 +869,79 @@
             }
         }
 
+        // Listen for New Orders
+        socket.on('new_order', (data) => {
+            console.log('New Order Received:', data);
+
+            // Filter: If assignedTo is set, it must match my ID.
+            if (data.assignedTo && data.assignedTo !== riderId) {
+                return;
+            }
+
+            // Populate Modal
+            currentOrderMongoId = data._id; // Use the MongoDB _id for API calls
+            document.getElementById('modalOrderId').innerText = data.orderId;
+            document.getElementById('modalPickup').innerText = data.pickupLocation;
+            document.getElementById('modalDrop').innerText = data.dropLocation;
+            document.getElementById('modalAmount').innerText = data.totalAmount || data.amount;
+
+            // Show Modal
+            document.getElementById('notificationModal').style.display = 'block';
+
+            // Optional: Play Sound
+            // new Audio('/notification.mp3').play().catch(e => console.log('Audio play failed'));
+        });
+
+        async function acceptOrder() {
+            if (!currentOrderMongoId) return;
+            await fetch(`/api/rider/accept/${currentOrderMongoId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include'
+            });
+            document.getElementById('notificationModal').style.display = 'none';
+            alert('Order Accepted! 🚀');
+            loadOrders(); // Refresh orders list
+        }
+
+        async function rejectOrder() {
+            if (!currentOrderMongoId) return;
+            await fetch(`/api/rider/reject/${currentOrderMongoId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include'
+            });
+            document.getElementById('notificationModal').style.display = 'none';
+        }
+
+        async function fetchProfile() {
+            // Alias for loadRiderProfile to maintain compatibility
+            return loadRiderProfile();
+        }
+
         async function loadRiderProfile() {
             try {
-                const response = await fetch('/api/rider/profile', {
-                    headers: { 'Authorization': `Bearer ${currentToken}` }
+                const res = await fetch('/api/rider/profile', {
+                    credentials: 'include'
                 });
-
-                if (response.ok) {
-                    const data = await response.json();
+                const data = await res.json();
+                if (data.success) {
                     riderData = data.rider;
-                    console.log('Rider data loaded:', riderData);
+                    riderId = data.rider.id;
+
                     updateProfileUI();
-                } else if (response.status === 401) {
-                    logout();
+
+                    // Set Toggle State
+                    const isOnline = data.rider.isOnline;
+                    document.getElementById('onlineToggle').checked = isOnline;
+                    updateOnlineUI(isOnline);
+
+                    if (isOnline) startLocationTracking();
                 } else {
-                    console.error('Failed to load profile:', response.status);
-                    document.getElementById('riderName').textContent = 'Error loading profile';
-                    document.getElementById('verificationStatus').textContent = 'Error';
-                    document.getElementById('verificationStatus').className = 'status-badge status-rejected';
+                    window.location.href = '/'; // Redirect to login if failed
                 }
-            } catch (error) {
-                console.error('Error loading profile:', error);
-                document.getElementById('riderName').textContent = 'Network Error';
+            } catch (e) {
+                console.error("Profile fetch failed", e);
             }
         }
 
@@ -1095,46 +949,35 @@
             if (!riderData) return;
 
             // Header
-            document.getElementById('riderName').textContent = riderData.name || 'Rider';
-            if (riderData.profilePhoto) {
-                setProtectedImage(document.getElementById('headerAvatar'), riderData.profilePhoto);
-            }
+            document.getElementById('riderName').textContent = riderData.name;
+            document.getElementById('headerAvatar').src = riderData.profilePhoto || '/default-avatar.png';
 
             // Profile section
-            document.getElementById('fullName').textContent = riderData.name || 'N/A';
-            document.getElementById('phoneNumber').textContent = riderData.phone || 'N/A';
+            document.getElementById('fullName').textContent = riderData.name;
+            document.getElementById('phoneNumber').textContent = riderData.phone;
             document.getElementById('emailAddress').textContent = riderData.email || 'Not provided';
-            document.getElementById('workLocation').textContent = riderData.Location || 'N/A';
-            document.getElementById('vehicleType').textContent = riderData.vehicleType || 'Not specified';
+            document.getElementById('workLocation').textContent = riderData.Location;
+            document.getElementById('vehicleType').textContent = riderData.vehicleType;
             document.getElementById('joinDate').textContent = new Date(riderData.createdAt).toLocaleDateString('en-IN');
+            document.getElementById('profileAvatar').src = riderData.profilePhoto || '/default-avatar.png';
             document.getElementById('totalDeliveries').textContent = riderData.totalDeliveries || 0;
-
-            if (riderData.profilePhoto) {
-                setProtectedImage(document.getElementById('profileAvatar'), riderData.profilePhoto);
-            }
 
             // Status badge
             const statusEl = document.getElementById('verificationStatus');
-            statusEl.textContent = riderData.verificationStatus ? riderData.verificationStatus.charAt(0).toUpperCase() + riderData.verificationStatus.slice(1) : 'Pending';
-            statusEl.className = 'status-badge status-' + (riderData.verificationStatus || 'pending').toLowerCase();
+            statusEl.textContent = riderData.verificationStatus;
+            statusEl.className = 'status-badge status-' + riderData.verificationStatus.toLowerCase();
         }
 
         async function loadDashboardStats() {
             try {
-                const response = await fetch('/api/rider/dashboard-stats', {
-                    headers: { 'Authorization': `Bearer ${currentToken}` }
+                const res = await fetch('/api/rider/dashboard-stats', {
+                    credentials: 'include'
                 });
-
-                if (response.ok) {
-                    const stats = await response.json();
-                    updateStatsUI(stats);
-                    if (stats.rider) {
-                        updateOnlineStatusUI(stats.rider.isOnline);
-                    }
+                const data = await res.json();
+                if (data.success) {
+                    updateStatsUI(data);
                 }
-            } catch (error) {
-                console.error('Error loading stats:', error);
-            }
+            } catch (e) { console.error(e); }
         }
 
         function updateStatsUI(stats) {
@@ -1148,13 +991,69 @@
             document.getElementById('todayOrders').textContent = stats.todayOrders || 0;
         }
 
+        async function toggleOnline() {
+            const status = document.getElementById('onlineToggle').checked;
+            updateOnlineUI(status);
+
+            try {
+                await fetch('/api/rider/toggle-online', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({ status })
+                });
+
+                if (status) {
+                    startLocationTracking();
+                } else {
+                    stopLocationTracking();
+                }
+            } catch (e) {
+                console.error("Toggle failed", e);
+                document.getElementById('onlineToggle').checked = !status;
+                updateOnlineUI(!status);
+            }
+        }
+
+        function updateOnlineUI(isOnline) {
+            const text = document.getElementById('onlineStatusText');
+            text.innerText = isOnline ? "Online" : "Offline";
+            text.style.color = isOnline ? "white" : "rgba(255,255,255,0.7)";
+        }
+
+        function startLocationTracking() {
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(sendLocation);
+                locationInterval = setInterval(() => {
+                    navigator.geolocation.getCurrentPosition(sendLocation);
+                }, 30000);
+            }
+        }
+
+        function stopLocationTracking() {
+            if (locationInterval) clearInterval(locationInterval);
+        }
+
+        async function sendLocation(position) {
+            const { latitude, longitude } = position.coords;
+            try {
+                await fetch('/api/rider/location', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({ latitude, longitude })
+                });
+            } catch (e) { console.error("Location update failed", e); }
+        }
+
         async function loadOrders() {
             const content = document.getElementById('ordersContent');
             content.innerHTML = '<div class="loading">Loading orders...</div>';
 
             try {
-                const response = await fetch('/api/rider/orders', {
-                    headers: { 'Authorization': `Bearer ${currentToken}` }
+                // Use correct endpoint from riderControllers.js
+                const response = await fetch('/api/rider/my-orders', {
+                    credentials: 'include'
                 });
 
                 if (response.ok) {
@@ -1173,104 +1072,42 @@
             }
 
             let html = `
-                <div class="table-responsive">
                 <table class="orders-table">
                     <thead>
                         <tr>
                             <th>Order ID</th>
-                            <th>Customer</th>
                             <th>Pickup Location</th>
                             <th>Delivery Location</th>
                             <th>Status</th>
-                            <th>Earnings</th>
+                            <th>Amount</th>
                             <th>Date</th>
-                            <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
             `;
 
             orders.forEach(order => {
-                const statusClass = 'status-' + order.status.toLowerCase().replace(' ', '-');
-
-                let actionButtons = '';
-                const pickup = order.pickupAddress || order.pickupLocation || 'N/A';
-                const delivery = order.deliveryAddress || order.deliveryLocation || 'N/A';
-
-                if (order.status !== 'Delivered' && order.status !== 'Cancelled') {
-                    actionButtons += `<button class="btn btn-primary btn-sm" onclick="viewRoute('${pickup.replace(/'/g, "\\'")}', '${delivery.replace(/'/g, "\\'")}')">Route</button>`;
-
-                    let nextStatus = '';
-                    if (order.status === 'Assigned' || order.status === 'Pending') nextStatus = 'Picked';
-                    else if (order.status === 'Picked') nextStatus = 'On the way';
-                    else if (order.status === 'On the way') nextStatus = 'Delivered';
-
-                    if (nextStatus) {
-                        actionButtons += `<button class="btn btn-success btn-sm" onclick="updateOrderStatus('${order._id}', '${nextStatus}')">Mark ${nextStatus}</button>`;
-                    }
-                } else {
-                    actionButtons = '<span style="color:#999; font-size:0.8rem;">Completed</span>';
-                }
-
+                const statusClass = 'status-' + order.status.toLowerCase().replace(' ', '_');
                 html += `
                     <tr>
-                        <td>#${order._id.slice(-6)}</td>
-                        <td>${order.customerName || 'Customer'}</td>
-                        <td>${order.pickupAddress || order.pickupLocation}</td>
-                        <td>${order.deliveryAddress || order.deliveryLocation}</td>
+                        <td>#${order.orderId}</td>
+                        <td>${order.pickupLocation}</td>
+                        <td>${order.dropLocation}</td>
                         <td><span class="order-status ${statusClass}">${order.status}</span></td>
-                        <td>₹${order.earnings || 50}</td>
+                        <td>₹${order.totalAmount || 0}</td>
                         <td>${new Date(order.createdAt).toLocaleDateString()}</td>
-                        <td>${actionButtons}</td>
                     </tr>
                 `;
             });
 
-            html += '</tbody></table></div>';
+            html += '</tbody></table>';
             document.getElementById('ordersContent').innerHTML = html;
         }
 
-        async function updateOrderStatus(orderId, status) {
-            if (!confirm(`Update order status to "${status}"?`)) return;
-
-            try {
-                const response = await fetch(`/api/rider/orders/${orderId}/status`, {
-                    method: 'PUT',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${currentToken}`
-                    },
-                    body: JSON.stringify({ status })
-                });
-
-                if (response.ok) {
-                    alert(`Status updated to ${status}`);
-                    loadOrders();
-                    loadDashboardStats();
-                } else {
-                    const data = await response.json();
-                    alert(data.message || 'Failed to update status');
-                }
-            } catch (error) {
-                console.error('Error updating status:', error);
-                alert('Network error');
-            }
-        }
-
-        function viewRoute(pickup, delivery) {
-            switchSection('maps');
-            const panel = document.getElementById('routeInfoPanel');
-            panel.style.display = 'block';
-            document.getElementById('routePickup').textContent = pickup;
-            document.getElementById('routeDelivery').textContent = delivery;
-            document.getElementById('maps').scrollIntoView({ behavior: 'smooth' });
-        }
-
         async function loadEarnings() {
-            const filter = document.getElementById('earningsFilter') ? document.getElementById('earningsFilter').value : 'all';
             try {
-                const response = await fetch(`/api/rider/earnings?filter=${filter}`, {
-                    headers: { 'Authorization': `Bearer ${currentToken}` }
+                const response = await fetch('/api/rider/earnings', {
+                    credentials: 'include'
                 });
 
                 if (response.ok) {
@@ -1292,7 +1129,7 @@
             let html = '<div class="loading">No transactions found.</div>';
 
             if (transactions.length > 0) {
-                html = '<div class="table-responsive"><table class="orders-table"><thead><tr><th>Date</th><th>Description</th><th>Amount</th><th>Status</th></tr></thead><tbody>';
+                html = '<table class="orders-table"><thead><tr><th>Date</th><th>Description</th><th>Amount</th><th>Status</th></tr></thead><tbody>';
                 transactions.forEach(tx => {
                     html += `<tr>
                         <td>${new Date(tx.date).toLocaleDateString()}</td>
@@ -1301,7 +1138,7 @@
                         <td>${tx.status}</td>
                     </tr>`;
                 });
-                html += '</tbody></table></div>';
+                html += '</tbody></table>';
             }
 
             document.getElementById('transactionsContent').innerHTML = html;
@@ -1310,62 +1147,43 @@
         async function loadDocuments() {
             try {
                 const response = await fetch('/api/rider/documents', {
-                    headers: { 'Authorization': `Bearer ${currentToken}` }
+                    credentials: 'include'
                 });
 
                 if (response.ok) {
                     const data = await response.json();
-                    displayDocuments(data.documents, data.rider);
+                    displayDocuments(data.documents || {});
                 }
             } catch (error) {
                 document.getElementById('documentsContent').innerHTML = '<div class="message error">Error loading documents</div>';
             }
         }
 
-        function displayDocuments(documents, rider) {
-            let html = '<div style="margin-bottom: 30px;">';
-            html += '<h3>Rider Information</h3>';
-            html += '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 30px;">';
-            html += `<div><strong>Name:</strong> ${rider.name}</div>`;
-            html += `<div><strong>Phone:</strong> ${rider.phone}</div>`;
-            html += `<div><strong>Email:</strong> ${rider.email || 'Not provided'}</div>`;
-            html += `<div><strong>Location:</strong> ${rider.Location}</div>`;
-            html += `<div><strong>Vehicle Type:</strong> ${rider.vehicleType}</div>`;
-            html += `<div><strong>Join Date:</strong> ${new Date(rider.createdAt).toLocaleDateString('en-IN')}</div>`;
-            html += `<div><strong>Total Deliveries:</strong> ${rider.totalDeliveries}</div>`;
-            html += '</div></div>';
-
-            html += '<h3>Uploaded Documents</h3>';
-            html += '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 20px;">';
+        function displayDocuments(documents) {
+            let html = '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px;">';
 
             const docTypes = [
-                { key: 'selfiePhoto', label: 'Selfie with ID', number: null },
-                { key: 'Aadhar', label: 'Aadhar Card', number: 'aadharNumber' },
-                { key: 'PanCardDetails', label: 'PAN Card', number: 'panNumber' },
-                { key: 'licenseNumber', label: 'Driving License', number: 'licenseNumberText' },
-                { key: 'Rcnumber', label: 'RC Book', number: 'rcNumber' }
+                { key: 'selfiePhoto', label: 'Selfie with ID' },
+                { key: 'Aadhar', label: 'Aadhar Card' },
+                { key: 'PanCardDetails', label: 'PAN Card' },
+                { key: 'licenseNumber', label: 'Driving License' },
+                { key: 'Rcnumber', label: 'RC Book' }
             ];
 
             docTypes.forEach(doc => {
                 const uploaded = documents[doc.key];
-                const imageUrl = uploaded && /^https?:\/\//i.test(uploaded)
-                    ? uploaded
-                    : `/api/rider/documents/${doc.key}/${rider.id}`;
                 html += `
-                    <div style="border: 1px solid #ddd; border-radius: 8px; padding: 15px; text-align: center; background: ${uploaded ? '#f8fff8' : '#fff8f8'};">
-                        <h4 style="margin-bottom:10px;">${doc.label}</h4>
+                    <div style="border: 1px solid #ddd; border-radius: 8px; padding: 15px; text-align: center;">
+                        <h4>${doc.label}</h4>
                         ${uploaded ?
-                        '<span style="color: var(--success); font-weight: bold;">✓ Uploaded</span>' :
-                        '<span style="color: var(--danger); font-weight: bold;">✗ Not Uploaded</span>'}
-                        ${uploaded ? `<br><img data-protected-src="${imageUrl}" alt="${doc.label}" style="max-width: 100%; max-height: 150px; margin-top: 10px; border-radius: 4px; object-fit: contain;">` : ''}
-                        ${doc.number && documents[doc.number] ? `<br><small><strong>${doc.label} Number:</strong> ${documents[doc.number]}</small>` : ''}
+                        '<span style="color: var(--success);">✓ Uploaded</span>' :
+                        '<span style="color: var(--danger);">✗ Not Uploaded</span>'}
                     </div>
                 `;
             });
 
             html += '</div>';
             document.getElementById('documentsContent').innerHTML = html;
-            loadProtectedImages();
 
             // Update status
             const allUploaded = docTypes.every(doc => documents[doc.key]);
@@ -1374,24 +1192,13 @@
             statusEl.className = 'status-badge status-' + (allUploaded ? 'approved' : 'pending');
         }
 
-        function loadProtectedImages() {
-            const images = document.querySelectorAll('img[data-protected-src]');
-            images.forEach(img => {
-                const url = img.getAttribute('data-protected-src');
-                setProtectedImage(img, url);
-            });
-        }
-
         function loadSettings() {
-            if (!riderData) {
-                console.error('Rider data not available');
-                return;
-            }
+            if (!riderData) return;
 
-            document.getElementById('settingsPhone').value = riderData.phone || '';
+            document.getElementById('settingsPhone').value = riderData.phone;
             document.getElementById('settingsEmail').value = riderData.email || '';
-            document.getElementById('settingsLocation').value = riderData.Location || '';
-            document.getElementById('settingsVehicle').value = riderData.vehicleType || 'bike';
+            document.getElementById('settingsLocation').value = riderData.Location;
+            document.getElementById('settingsVehicle').value = riderData.vehicleType;
         }
 
         async function updateSettings(event) {
@@ -1408,9 +1215,9 @@
                 const response = await fetch('/api/rider/profile', {
                     method: 'PUT',
                     headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${currentToken}`
+                        'Content-Type': 'application/json'
                     },
+                    credentials: 'include',
                     body: JSON.stringify(data)
                 });
 
@@ -1443,7 +1250,7 @@
             try {
                 const response = await fetch('/api/rider/profile/photo', {
                     method: 'POST',
-                    headers: { 'Authorization': `Bearer ${currentToken}` },
+                    credentials: 'include',
                     body: formData
                 });
 
@@ -1457,98 +1264,6 @@
                 }
             } catch (error) {
                 alert('Network error. Please try again.');
-            }
-        }
-
-        async function uploadDocuments(event) {
-            event.preventDefault();
-
-            const formData = new FormData();
-            const files = {
-                selfiePhoto: document.getElementById('selfiePhoto').files[0],
-                Aadhar: document.getElementById('Aadhar').files[0],
-                PanCardDetails: document.getElementById('PanCardDetails').files[0],
-                licenseNumber: document.getElementById('licenseNumber').files[0],
-                Rcnumber: document.getElementById('Rcnumber').files[0]
-            };
-
-            // Only append files that are selected
-            Object.keys(files).forEach(key => {
-                if (files[key]) {
-                    formData.append(key, files[key]);
-                }
-            });
-
-            if (formData.entries().next().done) {
-                document.getElementById('uploadMessage').innerHTML = '<div class="message error">Please select at least one document to upload.</div>';
-                return;
-            }
-
-            try {
-                const response = await fetch('/api/rider/documents/upload', {
-                    method: 'POST',
-                    headers: { 'Authorization': `Bearer ${currentToken}` },
-                    body: formData
-                });
-
-                const result = await response.json();
-                const messageDiv = document.getElementById('uploadMessage');
-
-                if (response.ok) {
-                    messageDiv.innerHTML = '<div class="message success">Documents uploaded successfully!</div>';
-                    // Reload documents to show updated status
-                    loadDocuments();
-                } else {
-                    messageDiv.innerHTML = `<div class="message error">${result.message}</div>`;
-                }
-            } catch (error) {
-                document.getElementById('uploadMessage').innerHTML = '<div class="message error">Network error. Please try again.</div>';
-            }
-        }
-
-        async function toggleOnlineStatus() {
-            const btn = document.getElementById('onlineStatusBtn');
-            const isOnline = btn.classList.contains('online');
-            const newStatus = !isOnline;
-
-            // Optimistic UI update
-            btn.textContent = 'Processing...';
-            btn.disabled = true;
-
-            try {
-                const response = await fetch('/api/rider/toggle-online', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${currentToken}`
-                    },
-                    body: JSON.stringify({ status: newStatus })
-                });
-
-                const data = await response.json();
-
-                if (response.ok && data.success) {
-                    updateOnlineStatusUI(data.isOnline);
-                } else {
-                    alert('Failed to update status: ' + (data.message || 'Unknown error'));
-                    updateOnlineStatusUI(isOnline); // Revert
-                }
-            } catch (error) {
-                console.error('Error toggling status:', error);
-                updateOnlineStatusUI(isOnline); // Revert
-            } finally {
-                btn.disabled = false;
-            }
-        }
-
-        function updateOnlineStatusUI(isOnline) {
-            const btn = document.getElementById('onlineStatusBtn');
-            if (isOnline) {
-                btn.className = 'status-toggle-btn online';
-                btn.innerHTML = '🟢 Online';
-            } else {
-                btn.className = 'status-toggle-btn offline';
-                btn.innerHTML = '🔴 Offline';
             }
         }
 
@@ -1566,88 +1281,8 @@
         }
 
         function logout() {
-            localStorage.removeItem('riderToken');
-            window.location.href = '/';
-        }
-
-        function initMap() {
-            if (map) return;
-
-            // Default view (India)
-            map = L.map('mapContainer').setView([20.5937, 78.9629], 5);
-
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                attribution: '© OpenStreetMap contributors'
-            }).addTo(map);
-
-            L.control.scale().addTo(map);
-
-            refreshLocation();
-        }
-
-        function refreshLocation() {
-            if (navigator.geolocation) {
-                navigator.geolocation.getCurrentPosition(async position => {
-                    const lat = position.coords.latitude;
-                    const lng = position.coords.longitude;
-
-                    if (marker) map.removeLayer(marker);
-
-                    let address = 'You are here';
-                    // Use OpenStreetMap Nominatim API (Free) to get address details
-                    try {
-                        const response = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`);
-                        const data = await response.json();
-                        if (data.display_name) address = data.display_name;
-                    } catch (error) { console.error('Geocoding error:', error); }
-
-                    marker = L.marker([lat, lng]).addTo(map)
-                        .bindPopup(`<b>Current Location</b><br>${address}`).openPopup();
-
-                    map.setView([lat, lng], 15);
-                }, () => alert("Could not get location."));
-            }
-        }
-
-        function panMap(direction) {
-            if (!map) return;
-            const offset = 150; // pixels to pan
-            if (direction === 'north') map.panBy([0, -offset]);
-            if (direction === 'south') map.panBy([0, offset]);
-            if (direction === 'east') map.panBy([offset, 0]);
-            if (direction === 'west') map.panBy([-offset, 0]);
-        }
-
-        async function seedData() {
-            if (!confirm('Add test orders to your history to visualize performance?')) return;
-
-            const btn = event.target;
-            const originalText = btn.textContent;
-            btn.textContent = 'Seeding...';
-            btn.disabled = true;
-
-            try {
-                const response = await fetch('/api/rider/seed-history', {
-                    method: 'POST',
-                    headers: { 'Authorization': `Bearer ${currentToken}` }
-                });
-
-                const data = await response.json();
-                if (response.ok) {
-                    alert(data.message);
-                    loadDashboardStats();
-                    loadOrders();
-                    loadEarnings();
-                } else {
-                    alert(data.message || 'Failed to seed data');
-                }
-            } catch (error) {
-                console.error('Seeding error:', error);
-                alert('Network error');
-            } finally {
-                btn.textContent = originalText;
-                btn.disabled = false;
-            }
+            // Clear any local storage if used, but mainly rely on cookie clearing or redirect
+            window.location.href = 'index.html';
         }
     </script>
 </body>
