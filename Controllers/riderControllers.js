@@ -7,6 +7,7 @@ import jwt from 'jsonwebtoken';
 import jwtConfig from '../config/jwt.js';
 import { v2 as cloudinary } from 'cloudinary';
 import { addTokenSession } from '../utils/tokenSession.js';
+import { getCoordinates, getAddress, getRoadRoute } from '../services/geoLocation.js';
 
 const setAuthCookie = (res, token) => {
     res.cookie('token', token, {
@@ -71,6 +72,13 @@ const getDistanceFromLatLonInKm = (lat1, lon1, lat2, lon2) => {
         Math.sin(dLon / 2);
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     return R * c;
+};
+
+// Helper to determine image URL (Cloudinary or Local Proxy)
+const getImageUrl = (resource, id, type, docType) => {
+    if (!resource) return null;
+    if (typeof resource === 'string' && resource.startsWith('http')) return resource;
+    return type === 'profile' ? `/api/rider/profile/photo/${id}` : `/api/rider/documents/${docType}/${id}`;
 };
 
 /**
@@ -236,14 +244,14 @@ export const loginRider = async (req, res) => {
                 isAvailable: rider.isAvailable,
                 verificationStatus: rider.verificationStatus,
                 vehicleType: rider.documents?.vehicleType || 'Not specified',
-                profilePhoto: (rider.profilePhoto && typeof rider.profilePhoto === 'string' && rider.profilePhoto.startsWith('http')) ? rider.profilePhoto : `/api/rider/profile/photo/${rider._id}`,
+                profilePhoto: getImageUrl(rider.profilePhoto, rider._id, 'profile'),
                 role: rider.role,
                 documents: {
-                    selfiePhoto: (rider.documents?.selfiePhoto && typeof rider.documents.selfiePhoto === 'string' && rider.documents.selfiePhoto.startsWith('http')) ? rider.documents.selfiePhoto : `/api/rider/documents/selfiePhoto/${rider._id}`,
-                    Aadhar: (rider.documents?.Aadhar && typeof rider.documents.Aadhar === 'string' && rider.documents.Aadhar.startsWith('http')) ? rider.documents.Aadhar : `/api/rider/documents/Aadhar/${rider._id}`,
-                    PanCardDetails: (rider.documents?.PanCardDetails && typeof rider.documents.PanCardDetails === 'string' && rider.documents.PanCardDetails.startsWith('http')) ? rider.documents.PanCardDetails : `/api/rider/documents/PanCardDetails/${rider._id}`,
-                    licenseNumber: (rider.documents?.licenseNumber && typeof rider.documents.licenseNumber === 'string' && rider.documents.licenseNumber.startsWith('http')) ? rider.documents.licenseNumber : `/api/rider/documents/licenseNumber/${rider._id}`,
-                    Rcnumber: (rider.documents?.Rcnumber && typeof rider.documents.Rcnumber === 'string' && rider.documents.Rcnumber.startsWith('http')) ? rider.documents.Rcnumber : `/api/rider/documents/Rcnumber/${rider._id}`,
+                    selfiePhoto: getImageUrl(rider.documents?.selfiePhoto, rider._id, 'document', 'selfiePhoto'),
+                    Aadhar: getImageUrl(rider.documents?.Aadhar, rider._id, 'document', 'Aadhar'),
+                    PanCardDetails: getImageUrl(rider.documents?.PanCardDetails, rider._id, 'document', 'PanCardDetails'),
+                    licenseNumber: getImageUrl(rider.documents?.licenseNumber, rider._id, 'document', 'licenseNumber'),
+                    Rcnumber: getImageUrl(rider.documents?.Rcnumber, rider._id, 'document', 'Rcnumber'),
                     // Include document numbers/details
                     aadharNumber: rider.documents?.aadharNumber || '',
                     panNumber: rider.documents?.panNumber || '',
@@ -457,6 +465,76 @@ export const updateLocation = async (req, res) => {
     }
 };
 
+/**
+ * Reverse geocodes lat/lng for rider map display.
+ */
+export const reverseGeocode = async (req, res) => {
+    try {
+        const latitude = Number(req.query.lat);
+        const longitude = Number(req.query.lng);
+
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+            return res.status(400).json({ message: 'Valid lat/lng are required' });
+        }
+
+        const address = await getAddress(latitude, longitude);
+        res.json({ success: true, address: address || null });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+/**
+ * Forward geocodes an address for rider route plotting.
+ */
+export const geocodeAddress = async (req, res) => {
+    try {
+        const address = String(req.query.address || '').trim();
+        if (!address) {
+            return res.status(400).json({ message: 'Address is required' });
+        }
+
+        const coordinates = await getCoordinates(address);
+        res.json({ success: true, coordinates: coordinates || null });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
+/**
+ * Fetches a drivable route between pickup/drop coordinates.
+ */
+export const getRoute = async (req, res) => {
+    try {
+        const pickupLat = Number(req.query.pickupLat);
+        const pickupLng = Number(req.query.pickupLng);
+        const dropLat = Number(req.query.dropLat);
+        const dropLng = Number(req.query.dropLng);
+
+        if (
+            !Number.isFinite(pickupLat) ||
+            !Number.isFinite(pickupLng) ||
+            !Number.isFinite(dropLat) ||
+            !Number.isFinite(dropLng)
+        ) {
+            return res.status(400).json({ message: 'Valid pickup/drop coordinates are required' });
+        }
+
+        const route = await getRoadRoute(
+            { lat: pickupLat, lng: pickupLng },
+            { lat: dropLat, lng: dropLng }
+        );
+
+        if (!route) {
+            return res.status(404).json({ message: 'Route not found' });
+        }
+
+        res.json({ success: true, route });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+};
+
 // =========================
 // DELETE RIDER ACCOUNT
 // DELETE /api/rider/delete
@@ -524,9 +602,14 @@ export const getMyOrders = async (req, res) => {
             return orderObj;
         });
 
+        const completedOrders = ordersWithDetails.filter((order) => order.status === 'delivered').length;
+        const activeOrders = ordersWithDetails.filter((order) => ['accepted', 'picked_up', 'on_the_way'].includes(order.status)).length;
+
         res.json({
             success: true,
             count: ordersWithDetails.length,
+            completedOrders,
+            activeOrders,
             orders: ordersWithDetails
         });
     } catch (error) {
@@ -618,47 +701,59 @@ export const acceptOrder = async (req, res) => {
             return res.status(400).json({ message: "You already have an active order. Complete it first." });
         }
 
-        const order = await Order.findOne({
-            _id: orderId,
-            status: "pending",
-            $or: [
-                { rider: null },
-                { rider: req.rider._id }
-            ],
-            rejectedBy: { $ne: req.rider._id }
-        });
+        const acceptedAt = new Date();
+        const deliveryOTP = Math.floor(1000 + Math.random() * 9000).toString();
+
+        // Atomic claim to prevent two riders accepting the same order at the same time.
+        const order = await Order.findOneAndUpdate(
+            {
+                _id: orderId,
+                status: "pending",
+                rider: null,
+                rejectedBy: { $ne: req.rider._id }
+            },
+            {
+                $set: {
+                    rider: req.rider._id,
+                    status: "accepted",
+                    acceptedAt,
+                    deliveryOTP
+                },
+                $push: {
+                    history: {
+                        status: 'accepted',
+                        timestamp: acceptedAt,
+                        updatedBy: req.rider._id,
+                        updatedByModel: 'Rider'
+                    }
+                }
+            },
+            { new: true }
+        );
 
         if (!order) {
-            return res.status(404).json({ message: "Order not available or already accepted" });
+            return res.status(409).json({ message: "Order already accepted by another rider." });
         }
 
-        order.rider = req.rider._id;
-        order.status = "accepted";
-        order.acceptedAt = new Date();
-
-        // Generate 4-digit Delivery OTP
-        order.deliveryOTP = Math.floor(1000 + Math.random() * 9000).toString();
-
-        // Add to history
-        order.history = order.history || [];
-        order.history.push({
-            status: 'accepted',
-            timestamp: order.acceptedAt,
-            updatedBy: req.rider._id,
-            updatedByModel: 'Rider'
-        });
-        await order.save();
+        console.log(`[DELIVERY OTP] Order ${order.orderId} | Rider ${req.rider.name} (${req.rider._id}) | OTP: ${deliveryOTP}`);
 
         // Emit status update
         if (req.io) {
             req.io.emit('order_status_update', { orderId: order._id, status: order.status, riderId: req.rider._id });
+            req.io.emit('order_taken', {
+                orderId: order._id,
+                orderCode: order.orderId,
+                riderId: req.rider._id,
+                riderName: req.rider.name
+            });
             req.io.emit('order_response', {
                 action: 'accepted',
                 orderId: order._id,
                 orderCode: order.orderId,
                 riderId: req.rider._id,
                 riderName: req.rider.name,
-                status: order.status
+                status: order.status,
+                deliveryOTP
             });
         }
 
@@ -871,6 +966,8 @@ export const verifyOTPAndDeliver = async (req, res) => {
         });
         await order.save();
 
+        await Rider.findByIdAndUpdate(req.rider._id, { $inc: { totalDeliveries: 1 } });
+
         // Emit status update
         if (req.io) {
             req.io.emit('order_status_update', { orderId: order._id, status: order.status });
@@ -910,15 +1007,15 @@ export const getRiderProfile = async (req, res) => {
                 isAvailable: rider.isAvailable,
                 totalDeliveries: rider.totalDeliveries,
                 createdAt: rider.createdAt,
-                profilePhoto: (rider.profilePhoto && typeof rider.profilePhoto === 'string' && rider.profilePhoto.startsWith('http')) ? rider.profilePhoto : `/api/rider/profile/photo/${rider._id}`,
+                profilePhoto: getImageUrl(rider.profilePhoto, rider._id, 'profile'),
                 vehicleType: rider.documents?.vehicleType || 'Not specified',
                 role: rider.role,
                 documents: {
-                    selfiePhoto: (rider.documents?.selfiePhoto && typeof rider.documents.selfiePhoto === 'string' && rider.documents.selfiePhoto.startsWith('http')) ? rider.documents.selfiePhoto : `/api/rider/documents/selfiePhoto/${rider._id}`,
-                    Aadhar: (rider.documents?.Aadhar && typeof rider.documents.Aadhar === 'string' && rider.documents.Aadhar.startsWith('http')) ? rider.documents.Aadhar : `/api/rider/documents/Aadhar/${rider._id}`,
-                    PanCardDetails: (rider.documents?.PanCardDetails && typeof rider.documents.PanCardDetails === 'string' && rider.documents.PanCardDetails.startsWith('http')) ? rider.documents.PanCardDetails : `/api/rider/documents/PanCardDetails/${rider._id}`,
-                    licenseNumber: (rider.documents?.licenseNumber && typeof rider.documents.licenseNumber === 'string' && rider.documents.licenseNumber.startsWith('http')) ? rider.documents.licenseNumber : `/api/rider/documents/licenseNumber/${rider._id}`,
-                    Rcnumber: (rider.documents?.Rcnumber && typeof rider.documents.Rcnumber === 'string' && rider.documents.Rcnumber.startsWith('http')) ? rider.documents.Rcnumber : `/api/rider/documents/Rcnumber/${rider._id}`,
+                    selfiePhoto: getImageUrl(rider.documents?.selfiePhoto, rider._id, 'document', 'selfiePhoto'),
+                    Aadhar: getImageUrl(rider.documents?.Aadhar, rider._id, 'document', 'Aadhar'),
+                    PanCardDetails: getImageUrl(rider.documents?.PanCardDetails, rider._id, 'document', 'PanCardDetails'),
+                    licenseNumber: getImageUrl(rider.documents?.licenseNumber, rider._id, 'document', 'licenseNumber'),
+                    Rcnumber: getImageUrl(rider.documents?.Rcnumber, rider._id, 'document', 'Rcnumber'),
                     // Include document numbers/details
                     aadharNumber: rider.documents?.aadharNumber || '',
                     panNumber: rider.documents?.panNumber || '',

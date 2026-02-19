@@ -646,6 +646,11 @@
 
                 if (response.ok) {
                     messageDiv.innerHTML = `<div class="message success">${result.message}</div>`;
+                    if (result.token) {
+                        localStorage.setItem('riderToken', result.token);
+                    } else {
+                        localStorage.removeItem('riderToken');
+                    }
 
                     setTimeout(() => {
                         window.location.href = '/riderDashboard';

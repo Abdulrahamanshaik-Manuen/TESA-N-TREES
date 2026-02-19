@@ -5,6 +5,8 @@
     <meta charset="UTF-8">
     <title>Admin Approval - Teas & Trees</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 </head>
 
 <body>
@@ -20,22 +22,21 @@
                 style="margin: 5px 0; padding: 5px; width: 100px;">
             <button onclick="placeOrder()" style="padding: 5px 15px; cursor: pointer;">Place Order</button>
 
-            <div style="margin-top: 15px; border-top: 1px solid #eee; padding-top: 10px;">
-                <strong>Quick Default Orders:</strong><br>
-                <button onclick="placeOrder('Tea Stall #1', 'Tech Park Gate 1', 'Masala Chai (x2)', 40)"
-                    style="margin: 5px; cursor: pointer; background: #e0f2fe; border: 1px solid #7dd3fc; padding: 5px;">â˜•
-                    Tea to Tech Park</button>
-                <button onclick="placeOrder('Cafe Central', 'Blue Heights Apts', 'Cold Coffee & Sandwich', 180)"
-                    style="margin: 5px; cursor: pointer; background: #f0fdf4; border: 1px solid #86efac; padding: 5px;">ðŸ¥ª
-                    Lunch to Apts</button>
-            </div>
         </div>
-        <button onclick="loadPendingRiders()">Refresh Pending</button>
         <div id="adminMessage"></div>
         <div id="orderLiveFeed" style="margin-top: 10px; padding: 10px; background: #f8fafc; border: 1px solid #ddd; border-radius: 8px;">
             <strong>Live Order Events</strong>
             <div id="orderLiveFeedItems" style="margin-top: 8px; font-size: 14px; color: #334155;">No events yet.</div>
         </div>
+        <div id="riderStats" style="margin-top: 10px; padding: 10px; background: #f8fafc; border: 1px solid #ddd; border-radius: 8px;">
+            <strong>Rider Overview</strong>
+            <div style="margin-top: 8px; display: flex; gap: 14px; flex-wrap: wrap;">
+                <div>Total Riders: <span id="totalRidersCount">0</span></div>
+                <div>Online Riders: <span id="onlineRidersCount">0</span></div>
+                <div>With Location: <span id="mappedRidersCount">0</span></div>
+            </div>
+        </div>
+        <div id="adminMapContainer" style="height: 460px; width: 100%; margin-top: 10px; border: 1px solid #ddd; border-radius: 8px;"></div>
         <hr>
         <div id="ridersList"></div>
     </div>
@@ -43,6 +44,8 @@
     <script src="/socket.io/socket.io.js"></script>
     <script>
         const socket = io();
+        let adminMap = null;
+        const riderMarkers = new Map();
 
         socket.on('connect', () => {
             socket.emit('register_admin');
@@ -55,12 +58,30 @@
 
         socket.on('order_response', (payload) => {
             if (payload.action === 'accepted') {
-                addOrderEvent(`Accepted: ${payload.orderCode} by ${payload.riderName}`);
+                const otpText = payload.deliveryOTP ? ` | OTP: ${payload.deliveryOTP}` : '';
+                addOrderEvent(`Accepted: ${payload.orderCode} by ${payload.riderName}${otpText}`);
             } else if (payload.action === 'rejected') {
                 addOrderEvent(`Rejected: ${payload.orderCode} by ${payload.riderName}`);
             }
 
             requestAdminDecision(payload);
+        });
+
+        socket.on('rider_location_update', (payload = {}) => {
+            if (!payload.riderId || !payload.coordinates) return;
+            upsertRiderMarker({
+                _id: payload.riderId,
+                name: payload.name || 'Rider',
+                phone: payload.phone || 'N/A',
+                Location: payload.Location || 'N/A',
+                isOnline: true,
+                coordinates: payload.coordinates
+            });
+            refreshRiderMapCounts();
+        });
+
+        socket.on('rider_status_update', () => {
+            loadAllRidersMapData();
         });
 
         function addOrderEvent(message) {
@@ -97,6 +118,8 @@
         }
 
         loadPendingRiders();
+        initAdminMap();
+        loadAllRidersMapData();
 
         async function loadPendingRiders() {
             try {
@@ -136,6 +159,112 @@
                     </div>
                 </div>
             `).join('');
+        }
+
+        function initAdminMap() {
+            if (adminMap || typeof L === 'undefined') return;
+            adminMap = L.map('adminMapContainer').setView([20.5937, 78.9629], 5);
+
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap contributors'
+            }).addTo(adminMap);
+
+            // Ensure proper rendering after container/layout paint.
+            setTimeout(() => adminMap.invalidateSize(), 100);
+        }
+
+        function getRiderLatLng(rider) {
+            const coords = rider.coordinates || {};
+            const lat = Number(coords.latitude);
+            const lng = Number(coords.longitude);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+            // Ignore default/unset coordinates to avoid map noise.
+            if (lat === 0 && lng === 0) return null;
+            return { lat, lng };
+        }
+
+        function markerPopupHtml(rider) {
+            return `
+                <div>
+                    <strong>${rider.name || 'Rider'}</strong><br>
+                    Phone: ${rider.phone || 'N/A'}<br>
+                    Location: ${rider.Location || 'N/A'}<br>
+                    Status: ${rider.isOnline ? 'Online' : 'Offline'}
+                </div>
+            `;
+        }
+
+        function upsertRiderMarker(rider) {
+            if (!adminMap) return;
+            if (!rider || !rider.isOnline) return;
+            const latLng = getRiderLatLng(rider);
+            if (!latLng) return;
+
+            const riderId = String(rider._id || rider.id || rider.riderId || '');
+            if (!riderId) return;
+
+            const existing = riderMarkers.get(riderId);
+            if (existing) {
+                existing.setLatLng([latLng.lat, latLng.lng]);
+                existing.bindPopup(markerPopupHtml(rider));
+                return;
+            }
+
+            const marker = L.marker([latLng.lat, latLng.lng]).addTo(adminMap);
+            marker.bindPopup(markerPopupHtml(rider));
+            riderMarkers.set(riderId, marker);
+        }
+
+        function clearRiderMarkers() {
+            riderMarkers.forEach((marker) => {
+                if (adminMap) adminMap.removeLayer(marker);
+            });
+            riderMarkers.clear();
+        }
+
+        function fitMapToRiders() {
+            if (!adminMap) return;
+            if (riderMarkers.size === 0) {
+                adminMap.setView([20.5937, 78.9629], 5);
+                return;
+            }
+            const bounds = L.latLngBounds(Array.from(riderMarkers.values()).map((m) => m.getLatLng()));
+            adminMap.fitBounds(bounds, { padding: [30, 30] });
+        }
+
+        function refreshRiderMapCounts(riders = null) {
+            if (Array.isArray(riders)) {
+                const total = riders.length;
+                const online = riders.filter((r) => r.isOnline).length;
+                const mapped = riders.filter((r) => r.isOnline && getRiderLatLng(r)).length;
+                document.getElementById('totalRidersCount').textContent = String(total);
+                document.getElementById('onlineRidersCount').textContent = String(online);
+                document.getElementById('mappedRidersCount').textContent = String(mapped);
+                return;
+            }
+
+            document.getElementById('mappedRidersCount').textContent = String(riderMarkers.size);
+        }
+
+        async function loadAllRidersMapData() {
+            try {
+                const response = await fetch('/api/admin/riders', {
+                    credentials: 'include'
+                });
+                const data = await response.json();
+                if (!response.ok) return;
+
+                const allRiders = data.riders || [];
+                const onlineRiders = allRiders.filter((r) => r.isOnline);
+                refreshRiderMapCounts(allRiders);
+
+                clearRiderMarkers();
+                onlineRiders.forEach((rider) => upsertRiderMarker(rider));
+                fitMapToRiders();
+                setTimeout(() => adminMap && adminMap.invalidateSize(), 50);
+            } catch (error) {
+                // Ignore map refresh network errors to keep admin panel usable.
+            }
         }
 
         async function verifyRider(riderId, status) {

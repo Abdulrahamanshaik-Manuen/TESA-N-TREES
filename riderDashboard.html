@@ -5,17 +5,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Rider Dashboard - Teas & Trees</title>
-    <script src="/socket.io/socket.io.js"></script>
     <style>
         :root {
-            --primary: #667eea;
-            --secondary: #764ba2;
-            --success: #28a745;
-            --warning: #ffc107;
-            --danger: #dc3545;
-            --dark: #2c3e50;
-            --light: #f8f9fa;
-            --info: #17a2b8;
+            --primary: #374151;
+            --success: #4b5563;
+            --warning: #6b7280;
+            --danger: #1f2937;
+            --dark: #111827;
+            --light: #f9fafb;
+            --info: #9ca3af;
         }
 
         * {
@@ -26,115 +24,113 @@
         }
 
         body {
-            background: linear-gradient(135deg, var(--primary) 0%, var(--secondary) 100%);
+            background: #f3f4f6;
             min-height: 100vh;
+            color: #111827;
         }
 
         .header {
-            background: linear-gradient(135deg, var(--dark) 0%, #3498db 100%);
-            color: white;
-            padding: 20px;
+            background: #fff;
+            color: #111827;
+            padding: 14px 18px;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
-            position: sticky;
-            top: 0;
-            z-index: 100;
+            border: 1px solid #e5e7eb;
         }
 
         .header h1 {
-            font-size: 1.5rem;
+            font-size: 1.4rem;
         }
 
         .header .user-info {
             display: flex;
             align-items: center;
-            gap: 15px;
+            gap: 10px;
         }
 
         .profile-avatar {
-            width: 40px;
-            height: 40px;
+            width: 36px;
+            height: 36px;
             border-radius: 50%;
-            border: 2px solid white;
             object-fit: cover;
+            border: 1px solid #d1d5db;
+            background: #e5e7eb;
         }
 
+        .status-toggle-btn,
         .logout-btn {
-            background: rgba(255, 255, 255, 0.2);
-            color: white;
-            border: 1px solid rgba(255, 255, 255, 0.3);
-            padding: 8px 16px;
+            padding: 6px 10px;
             border-radius: 6px;
+            border: 1px solid #d1d5db;
+            background: #f9fafb;
+            color: #111827;
             cursor: pointer;
-            transition: 0.3s;
+            font-size: 0.85rem;
         }
 
-        .logout-btn:hover {
-            background: rgba(255, 255, 255, 0.3);
+        .status-toggle-btn.online {
+            background: #f3f4f6;
+        }
+
+        .status-toggle-btn.offline {
+            background: #f9fafb;
         }
 
         .container {
-            max-width: 1200px;
+            max-width: 1100px;
             margin: 0 auto;
-            padding: 20px;
+            padding: 14px;
         }
 
         .dashboard-grid {
             display: grid;
-            grid-template-columns: 250px 1fr;
-            gap: 20px;
-            margin-top: 20px;
+            grid-template-columns: 230px 1fr;
+            gap: 14px;
+            margin-top: 14px;
+        }
+
+        .sidebar,
+        .main-content {
+            background: #fff;
+            border: 1px solid #e5e7eb;
+            border-radius: 8px;
         }
 
         .sidebar {
-            background: white;
-            border-radius: 12px;
-            padding: 20px;
-            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            padding: 6px;
             height: fit-content;
+        }
+
+        .main-content {
+            padding: 18px;
+            min-height: 560px;
         }
 
         .sidebar-menu {
             list-style: none;
         }
 
-        .sidebar-menu li {
-            margin-bottom: 8px;
-        }
-
         .sidebar-menu button {
             width: 100%;
-            padding: 12px 16px;
-            border: none;
-            background: none;
+            border: 0;
+            background: transparent;
+            color: #374151;
             text-align: left;
-            border-radius: 8px;
+            padding: 9px 10px;
+            border-radius: 6px;
             cursor: pointer;
-            transition: 0.3s;
-            font-size: 0.95rem;
-            color: #666;
+            font-size: 0.92rem;
         }
 
-        .sidebar-menu button:hover,
-        .sidebar-menu button.active {
-            background: var(--primary);
-            color: white;
+        .sidebar-menu button.active,
+        .sidebar-menu button:hover {
+            background: #f3f4f6;
+            color: #111827;
         }
 
         .sidebar-menu button i {
-            margin-right: 10px;
-            width: 20px;
-            text-align: center;
-        }
-
-        .main-content {
-            background: white;
-            border-radius: 12px;
-            padding: 30px;
-            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-            min-height: 600px;
+            margin-right: 8px;
         }
 
         .content-section {
@@ -149,394 +145,503 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
-            margin-bottom: 25px;
-            padding-bottom: 15px;
-            border-bottom: 2px solid #f0f0f0;
+            margin-bottom: 18px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #e5e7eb;
         }
 
         .section-header h2 {
-            color: var(--dark);
-            font-size: 1.8rem;
-            font-weight: 600;
+            font-size: 1.35rem;
         }
 
         .stats-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 20px;
-            margin-bottom: 30px;
+            grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+
+        .stat-card,
+        .earning-card,
+        .route-panel {
+            border: 1px solid #e5e7eb;
+            border-radius: 8px;
+            background: #fff;
+            padding: 14px;
         }
 
         .stat-card {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            padding: 20px;
-            border-radius: 12px;
             text-align: center;
-            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
         }
 
         .stat-card h3 {
-            font-size: 2rem;
-            margin-bottom: 5px;
-            font-weight: 700;
+            font-size: 1.5rem;
+            margin-bottom: 3px;
         }
 
         .stat-card p {
-            opacity: 0.9;
-            font-size: 0.9rem;
-        }
-
-        .profile-section {
-            display: grid;
-            grid-template-columns: 200px 1fr;
-            gap: 30px;
-            align-items: start;
-        }
-
-        .profile-avatar-large {
-            width: 150px;
-            height: 150px;
-            border-radius: 50%;
-            border: 4px solid var(--primary);
-            object-fit: cover;
-            margin: 0 auto;
-            display: block;
-        }
-
-        .profile-info h3 {
-            color: var(--dark);
-            margin-bottom: 20px;
-            font-size: 1.5rem;
-        }
-
-        .info-group {
-            margin-bottom: 15px;
-        }
-
-        .info-group label {
-            display: block;
-            font-weight: 600;
-            color: #666;
-            margin-bottom: 5px;
-            font-size: 0.9rem;
-        }
-
-        .info-group span {
-            color: var(--dark);
-            font-size: 1rem;
-        }
-
-        .status-badge {
-            display: inline-block;
-            padding: 6px 12px;
-            border-radius: 20px;
-            font-size: 0.8rem;
-            font-weight: 600;
-            text-transform: uppercase;
-        }
-
-        .status-approved {
-            background: var(--success);
-            color: white;
-        }
-
-        .status-pending {
-            background: var(--warning);
-            color: #856404;
-        }
-
-        .status-rejected {
-            background: var(--danger);
-            color: white;
-        }
-
-        .orders-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 20px;
-        }
-
-        .orders-table th,
-        .orders-table td {
-            padding: 12px;
-            text-align: left;
-            border-bottom: 1px solid #eee;
-        }
-
-        .orders-table th {
-            background: #f8f9fa;
-            font-weight: 600;
-            color: var(--dark);
-        }
-
-        .order-status {
-            padding: 4px 8px;
-            border-radius: 4px;
-            font-size: 0.8rem;
-            font-weight: 600;
-        }
-
-        .status-delivered {
-            background: var(--success);
-            color: white;
-        }
-
-        .status-in-transit,
-        .status-on_the_way {
-            background: var(--info);
-            color: white;
-        }
-
-        .status-pending {
-            background: var(--warning);
-            color: #856404;
+            color: #4b5563;
+            font-size: 0.86rem;
         }
 
         .earnings-summary {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-            gap: 20px;
-            margin-bottom: 30px;
+            gap: 12px;
+            margin-bottom: 20px;
         }
 
         .earning-card {
-            background: #f8f9fa;
-            padding: 20px;
-            border-radius: 8px;
             text-align: center;
-            border: 1px solid #e9ecef;
         }
 
         .earning-card h4 {
-            color: var(--dark);
-            margin-bottom: 10px;
-            font-size: 0.9rem;
+            font-size: 0.85rem;
+            margin-bottom: 6px;
+            color: #4b5563;
         }
 
         .earning-card .amount {
-            font-size: 1.5rem;
+            font-size: 1.3rem;
             font-weight: 700;
-            color: var(--success);
+        }
+
+        .profile-section {
+            display: grid;
+            grid-template-columns: 180px 1fr;
+            gap: 18px;
+        }
+
+        .profile-avatar-large {
+            width: 130px;
+            height: 130px;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 1px solid #d1d5db;
+            background: #f3f4f6;
+            margin: 0 auto;
+            display: block;
+        }
+
+        .profile-info h3 {
+            margin-bottom: 14px;
+            font-size: 1.2rem;
+        }
+
+        .info-group {
+            margin-bottom: 12px;
+        }
+
+        .info-group label {
+            display: block;
+            color: #6b7280;
+            font-size: 0.85rem;
+            margin-bottom: 3px;
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 5px 10px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            border: 1px solid #d1d5db;
+            background: #f9fafb;
+            color: #374151;
+        }
+
+        .status-approved,
+        .status-pending,
+        .status-rejected {
+            background: #f3f4f6;
+            color: #1f2937;
+        }
+
+        .orders-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 12px;
+        }
+
+        .orders-table th,
+        .orders-table td {
+            padding: 10px;
+            border-bottom: 1px solid #e5e7eb;
+            text-align: left;
+            font-size: 0.9rem;
+        }
+
+        .orders-table th {
+            background: #f9fafb;
+        }
+
+        .order-status {
+            padding: 3px 7px;
+            border-radius: 999px;
+            border: 1px solid #d1d5db;
+            font-size: 0.75rem;
         }
 
         .btn {
-            padding: 10px 20px;
-            border: none;
+            padding: 8px 12px;
+            border: 1px solid #d1d5db;
             border-radius: 6px;
+            background: #f9fafb;
+            color: #111827;
             cursor: pointer;
             font-weight: 600;
-            transition: 0.3s;
             text-decoration: none;
             display: inline-block;
         }
 
-        .btn-primary {
-            background: var(--primary);
-            color: white;
-        }
-
-        .btn-primary:hover {
-            background: #5a67d8;
-        }
-
+        .btn-primary,
         .btn-success {
-            background: var(--success);
-            color: white;
+            background: #f3f4f6;
+            color: #111827;
         }
 
-        .btn-success:hover {
-            background: #218838;
+        .btn-sm {
+            padding: 4px 7px;
+            font-size: 0.78rem;
+            margin-right: 4px;
+            margin-bottom: 2px;
         }
 
         .form-group {
-            margin-bottom: 20px;
+            margin-bottom: 16px;
         }
 
         .form-group label {
             display: block;
-            margin-bottom: 8px;
-            font-weight: 600;
-            color: #444;
+            margin-bottom: 6px;
+            font-size: 0.9rem;
         }
 
         .form-group input,
         .form-group select,
         .form-group textarea {
             width: 100%;
-            padding: 12px;
-            border: 2px solid #e1e5e9;
-            border-radius: 8px;
-            font-size: 1rem;
-        }
-
-        .form-group input:focus {
-            outline: none;
-            border-color: var(--primary);
+            padding: 10px;
+            border: 1px solid #d1d5db;
+            border-radius: 6px;
+            font-size: 0.95rem;
+            background: #fff;
         }
 
         .message {
-            padding: 12px;
+            padding: 10px;
             border-radius: 6px;
             margin: 10px 0;
-        }
-
-        .message.success {
-            background: #d4edda;
-            color: #155724;
-            border: 1px solid #c3e6cb;
-        }
-
-        .message.error {
-            background: #f8d7da;
-            color: #721c24;
-            border: 1px solid #f5c6cb;
+            border: 1px solid #d1d5db;
+            background: #f9fafb;
+            color: #1f2937;
         }
 
         .loading {
             text-align: center;
-            padding: 40px;
-            color: #666;
+            padding: 28px;
+            color: #6b7280;
         }
 
-        .toggle-container {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            margin-right: 20px;
-        }
-
-        .switch {
-            position: relative;
-            display: inline-block;
-            width: 50px;
-            height: 24px;
-        }
-
-        .switch input {
-            opacity: 0;
-            width: 0;
-            height: 0;
-        }
-
-        .slider {
-            position: absolute;
-            cursor: pointer;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background-color: #ccc;
-            transition: .4s;
-            border-radius: 34px;
-        }
-
-        .slider:before {
-            position: absolute;
-            content: "";
-            height: 16px;
-            width: 16px;
-            left: 4px;
-            bottom: 4px;
-            background-color: white;
-            transition: .4s;
-            border-radius: 50%;
-        }
-
-        input:checked+.slider {
-            background-color: #28a745;
-        }
-
-        input:checked+.slider:before {
-            transform: translateX(26px);
-        }
-
-        /* Modal Styling */
-        #notificationModal {
-            display: none;
-            position: fixed;
-            z-index: 1000;
-            left: 0;
-            top: 0;
+        .table-responsive {
             width: 100%;
-            height: 100%;
-            background-color: rgba(0, 0, 0, 0.7);
-            backdrop-filter: blur(5px);
-        }
-
-        .modal-content {
-            background-color: #fff;
-            margin: 15% auto;
-            padding: 25px;
-            border-radius: 12px;
-            width: 90%;
-            max-width: 400px;
-            text-align: center;
-            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
-            animation: slideDown 0.3s ease-out;
-        }
-
-        @keyframes slideDown {
-            from {
-                transform: translateY(-50px);
-                opacity: 0;
-            }
-
-            to {
-                transform: translateY(0);
-                opacity: 1;
-            }
-        }
-
-        .modal-title {
-            font-size: 1.5em;
-            margin-bottom: 10px;
-            color: #2c3e50;
-        }
-
-        .order-info {
-            margin: 15px 0;
-            text-align: left;
-            background: #f8f9fa;
-            padding: 10px;
+            overflow-x: auto;
+            margin-top: 12px;
+            border: 1px solid #e5e7eb;
             border-radius: 6px;
         }
 
-        .btn-group {
+        .route-panel {
+            margin-bottom: 12px;
+            display: none;
+        }
+
+        .progress-container {
+            margin-bottom: 10px;
+        }
+
+        .progress-label {
             display: flex;
             justify-content: space-between;
-            margin-top: 20px;
+            margin-bottom: 4px;
+            font-size: 0.85rem;
         }
 
-        .btn-modal {
-            padding: 12px 24px;
-            border: none;
-            border-radius: 6px;
+        .progress-bar {
+            height: 6px;
+            background: #e5e7eb;
+            border-radius: 999px;
+            overflow: hidden;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background: #6b7280;
+            width: 0;
+        }
+
+        .leaflet-container {
+            z-index: 1;
+        }
+
+        .map-wrapper {
+            position: relative;
+            height: 380px;
+            width: 100%;
+            border-radius: 8px;
+            overflow: hidden;
+            border: 1px solid #d1d5db;
+        }
+
+        .map-nav-controls,
+        .compass-rose {
+            position: absolute;
+            z-index: 1000;
+            background: rgba(255, 255, 255, 0.95);
+            border: 1px solid #d1d5db;
+        }
+
+        .map-nav-controls {
+            bottom: 14px;
+            right: 14px;
+            width: 112px;
+            height: 112px;
+            border-radius: 50%;
+            padding: 10px;
+        }
+
+        .nav-pad {
+            position: relative;
+            width: 100%;
+            height: 100%;
+        }
+
+        .nav-btn {
+            position: absolute;
+            width: 28px;
+            height: 28px;
+            border: 1px solid #9ca3af;
+            border-radius: 50%;
+            background: #f3f4f6;
+            color: #111827;
             cursor: pointer;
+            font-size: 11px;
+            font-weight: 700;
+        }
+
+        .nav-n {
+            top: 4px;
+            left: 50%;
+            transform: translateX(-50%);
+        }
+
+        .nav-s {
+            bottom: 4px;
+            left: 50%;
+            transform: translateX(-50%);
+        }
+
+        .nav-w {
+            left: 4px;
+            top: 50%;
+            transform: translateY(-50%);
+        }
+
+        .nav-e {
+            right: 4px;
+            top: 50%;
+            transform: translateY(-50%);
+        }
+
+        .nav-center {
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 34px;
+            height: 34px;
+            background: #e5e7eb;
+        }
+
+        .compass-rose {
+            top: 14px;
+            right: 14px;
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #1f2937;
+            pointer-events: none;
+        }
+
+        .compass-rose::after {
+            content: 'N';
             font-size: 16px;
-            font-weight: bold;
-            flex: 1;
-            margin: 0 5px;
-            transition: transform 0.1s;
+            font-weight: 700;
         }
 
-        .btn-modal:active {
-            transform: scale(0.98);
+        .notify-toast {
+            position: fixed;
+            top: 14px;
+            right: 14px;
+            z-index: 2000;
+            max-width: 320px;
+            border: 1px solid #d1d5db;
+            background: #ffffff;
+            border-radius: 8px;
+            padding: 10px 12px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
         }
 
-        .btn-accept {
-            background-color: #28a745;
-            color: white;
+        .notify-toast h4 {
+            font-size: 0.95rem;
+            margin-bottom: 4px;
         }
 
-        .btn-reject {
-            background-color: #dc3545;
-            color: white;
+        .notify-toast p {
+            font-size: 0.85rem;
+            color: #374151;
+        }
+
+        .order-request-modal {
+            position: fixed;
+            inset: 0;
+            background: rgba(17, 24, 39, 0.55);
+            z-index: 3000;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+        }
+
+        .order-request-modal.active {
+            display: flex;
+        }
+
+        .order-request-card {
+            width: min(760px, 100%);
+            background: #fff;
+            border: 1px solid #d1d5db;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 14px 30px rgba(0, 0, 0, 0.25);
+        }
+
+        .order-request-head {
+            padding: 14px 16px;
+            border-bottom: 1px solid #e5e7eb;
+            background: #f9fafb;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .order-request-head h3 {
+            font-size: 1.05rem;
+        }
+
+        .order-request-close {
+            border: 1px solid #d1d5db;
+            background: #fff;
+            border-radius: 6px;
+            padding: 4px 8px;
+            cursor: pointer;
+        }
+
+        .order-request-body {
+            padding: 14px 16px;
+            display: grid;
+            gap: 12px;
+        }
+
+        .order-request-meta {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 10px;
+            font-size: 0.9rem;
+            color: #374151;
+        }
+
+        .order-request-meta strong {
+            color: #111827;
+        }
+
+        .order-request-route {
+            border: 1px solid #e5e7eb;
+            border-radius: 8px;
+            padding: 10px;
+            background: #f9fafb;
+            display: grid;
+            gap: 6px;
+            font-size: 0.9rem;
+        }
+
+        .order-request-map {
+            height: 250px;
+            border-radius: 8px;
+            border: 1px solid #d1d5db;
+            overflow: hidden;
+        }
+
+        .order-request-foot {
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+            padding: 0 16px 16px;
+        }
+
+        .btn-reject-order {
+            background: #fef2f2;
+            border: 1px solid #fecaca;
+            color: #991b1b;
+        }
+
+        .btn-accept-order {
+            background: #ecfdf5;
+            border: 1px solid #a7f3d0;
+            color: #065f46;
+        }
+
+        .order-request-status {
+            min-height: 18px;
+            color: #6b7280;
+            font-size: 0.85rem;
+            padding: 0 16px 8px;
         }
 
         @media (max-width: 768px) {
+            .header {
+                flex-direction: column;
+                text-align: center;
+                gap: 10px;
+            }
+
+            .header .user-info {
+                flex-wrap: wrap;
+                justify-content: center;
+            }
+
             .dashboard-grid {
                 grid-template-columns: 1fr;
+            }
+
+            .sidebar {
+                overflow-x: auto;
+                white-space: nowrap;
+            }
+
+            .sidebar-menu {
+                display: flex;
+                gap: 8px;
+            }
+
+            .sidebar-menu li {
+                flex: 0 0 auto;
+            }
+
+            .main-content {
+                padding: 14px;
             }
 
             .profile-section {
@@ -545,32 +650,29 @@
             }
 
             .stats-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+
+        @media (max-width: 480px) {
+
+            .stats-grid,
+            .earnings-summary {
                 grid-template-columns: 1fr;
-            }
-
-            .header {
-                flex-direction: column;
-                gap: 10px;
-            }
-
-            .toggle-container {
-                margin-right: 0;
             }
         }
     </style>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="/socket.io/socket.io.js"></script>
 </head>
 
 <body>
     <div class="header">
         <h1>🚴 Rider Dashboard</h1>
         <div class="user-info">
-            <div class="toggle-container">
-                <span id="onlineStatusText" style="font-size: 0.9rem;">Offline</span>
-                <label class="switch">
-                    <input type="checkbox" id="onlineToggle" onchange="toggleOnline()">
-                    <span class="slider"></span>
-                </label>
-            </div>
+            <button id="onlineStatusBtn" class="status-toggle-btn offline" onclick="toggleOnlineStatus()">🔴
+                Offline</button>
             <img src="" alt="Profile" class="profile-avatar" id="headerAvatar">
             <span id="riderName">Loading...</span>
             <button class="logout-btn" onclick="logout()">Logout</button>
@@ -583,10 +685,11 @@
             <div class="sidebar">
                 <ul class="sidebar-menu">
                     <li><button onclick="switchSection('overview')" class="active"><i>📊</i> Overview</button></li>
-                    <li><button onclick="switchSection('profile')"><i>👤</i> My Profile</button></li>
                     <li><button onclick="switchSection('orders')"><i>📦</i> My Orders</button></li>
+                    <li><button onclick="switchSection('maps')"><i>🗺️</i> Live Map</button></li>
                     <li><button onclick="switchSection('earnings')"><i>💰</i> Earnings</button></li>
                     <li><button onclick="switchSection('documents')"><i>📄</i> Documents</button></li>
+                    <li><button onclick="switchSection('profile')"><i>👤</i> My Profile</button></li>
                     <li><button onclick="switchSection('settings')"><i>⚙️</i> Settings</button></li>
                 </ul>
             </div>
@@ -713,11 +816,50 @@
                     </div>
                 </div>
 
+                <!-- Maps Section -->
+                <div id="maps" class="content-section">
+                    <div class="section-header">
+                        <h2>Live Map</h2>
+                        <button class="btn btn-primary" onclick="refreshLocation()">📍 My Location</button>
+                    </div>
+                    <div id="routeInfoPanel" class="route-panel">
+                        <h4>📦 Active Route Summary</h4>
+                        <p><strong>Pickup:</strong> <span id="routePickup">...</span></p>
+                        <p><strong>Delivery:</strong> <span id="routeDelivery">...</span></p>
+                    </div>
+
+                    <div class="map-wrapper">
+                        <div id="mapContainer" style="height: 100%; width: 100%;"></div>
+
+                        <div class="compass-rose" title="North is Up"></div>
+
+                        <div class="map-nav-controls">
+                            <div class="nav-pad">
+                                <button class="nav-btn nav-n" onclick="panMap('north')" title="Pan North">N</button>
+                                <button class="nav-btn nav-w" onclick="panMap('west')" title="Pan West">W</button>
+                                <button class="nav-btn nav-center" onclick="refreshLocation()"
+                                    title="Center Map">📍</button>
+                                <button class="nav-btn nav-e" onclick="panMap('east')" title="Pan East">E</button>
+                                <button class="nav-btn nav-s" onclick="panMap('south')" title="Pan South">S</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Earnings Section -->
                 <div id="earnings" class="content-section">
                     <div class="section-header">
                         <h2>Earnings & Payments</h2>
                         <button class="btn btn-primary" onclick="requestPayment()">Request Payment</button>
+                    </div>
+
+                    <div style="margin-bottom: 20px;">
+                        <select id="earningsFilter" onchange="loadEarnings()"
+                            style="padding: 8px; border-radius: 6px; border: 1px solid #ddd;">
+                            <option value="week">This Week</option>
+                            <option value="month">This Month</option>
+                            <option value="all">All Time</option>
+                        </select>
                     </div>
 
                     <div class="earnings-summary">
@@ -735,7 +877,29 @@
                         </div>
                         <div class="earning-card">
                             <h4>Commission Rate</h4>
-                            <div class="amount" id="commissionRate">20%</div>
+                            <div class="amount" id="commissionRate">5%</div>
+                        </div>
+                    </div>
+
+                    <div class="earnings-chart">
+                        <h3 style="margin-bottom: 15px;">Earnings Breakdown</h3>
+                        <div class="progress-container">
+                            <div class="progress-label"><span>Delivery Fees</span><span>80%</span></div>
+                            <div class="progress-bar">
+                                <div class="progress-fill" style="width: 80%"></div>
+                            </div>
+                        </div>
+                        <div class="progress-container">
+                            <div class="progress-label"><span>Tips</span><span>15%</span></div>
+                            <div class="progress-bar">
+                                <div class="progress-fill" style="width: 15%; background: var(--warning);"></div>
+                            </div>
+                        </div>
+                        <div class="progress-container">
+                            <div class="progress-label"><span>Incentives</span><span>5%</span></div>
+                            <div class="progress-bar">
+                                <div class="progress-fill" style="width: 5%; background: var(--info);"></div>
+                            </div>
                         </div>
                     </div>
 
@@ -797,41 +961,110 @@
         </div>
     </div>
 
-    <!-- Order Notification Modal -->
-    <div id="notificationModal">
-        <div class="modal-content">
-            <div class="modal-title">📦 New Order Request!</div>
-            <div class="order-info">
-                <p><strong>Order ID:</strong> <span id="modalOrderId"></span></p>
-                <p><strong>Pickup:</strong> <span id="modalPickup"></span></p>
-                <p><strong>Drop:</strong> <span id="modalDrop"></span></p>
-                <p><strong>Amount:</strong> ₹<span id="modalAmount"></span></p>
+    <div id="orderRequestModal" class="order-request-modal">
+        <div class="order-request-card">
+            <div class="order-request-head">
+                <h3>New Order Request</h3>
+                <button class="order-request-close" onclick="closeOrderRequestModal()">Close</button>
             </div>
-            <div class="btn-group">
-                <button class="btn-modal btn-reject" onclick="rejectOrder()">Reject</button>
-                <button class="btn-modal btn-accept" onclick="acceptOrder()">Accept</button>
+            <div class="order-request-body">
+                <div class="order-request-meta">
+                    <div><strong>Order:</strong> <span id="orderRequestCode">-</span></div>
+                    <div><strong>Amount:</strong> <span id="orderRequestAmount">₹0</span></div>
+                </div>
+                <div class="order-request-route">
+                    <div><strong>Pickup:</strong> <span id="orderRequestPickup">-</span></div>
+                    <div><strong>Delivery:</strong> <span id="orderRequestDrop">-</span></div>
+                </div>
+                <div id="orderRequestMap" class="order-request-map"></div>
+            </div>
+            <div id="orderRequestStatus" class="order-request-status"></div>
+            <div class="order-request-foot">
+                <button id="orderRejectBtn" class="btn btn-reject-order" onclick="respondToIncomingOrder('reject')">Reject</button>
+                <button id="orderAcceptBtn" class="btn btn-accept-order" onclick="respondToIncomingOrder('accept')">Accept</button>
             </div>
         </div>
     </div>
 
     <script>
-        const socket = io();
-        let currentOrderMongoId = null;
-        let riderId = null;
         let riderData = null;
-        let locationInterval = null;
-
-        // Socket Connection Handling
-        socket.on('connect', () => {
-            console.log('Connected to server');
-        });
+        let currentToken = localStorage.getItem('riderToken');
+        let map = null;
+        let marker = null;
+        let locationWatchId = null;
+        let riderSocket = null;
+        let incomingOrderPayload = null;
+        let incomingOrderMap = null;
+        let incomingRouteLayer = null;
+        let incomingPickupMarker = null;
+        let incomingDropMarker = null;
+        let incomingRiderMarker = null;
+        let incomingRiderToPickupLayer = null;
+        let currentRiderPoint = null;
+        let hasActiveOrderLock = false;
+        let lastLocationSentAt = 0;
+        let lastSentCoords = null;
+        let ordersIndex = {};
 
         // Initialize dashboard
         window.onload = function () {
+            ensureRiderSocket();
             loadRiderProfile();
             loadDashboardStats();
+            loadOrders();
             updateCurrentDate();
         };
+
+        function buildAuthHeaders(extraHeaders = {}) {
+            const headers = { ...extraHeaders };
+            if (currentToken) {
+                headers['Authorization'] = `Bearer ${currentToken}`;
+            }
+            return headers;
+        }
+
+        async function authFetch(url, options = {}, retryOn403 = true) {
+            const mergedOptions = {
+                credentials: 'same-origin',
+                ...options,
+                headers: buildAuthHeaders(options.headers || {})
+            };
+
+            let response = await fetch(url, mergedOptions);
+
+            // If localStorage has a stale token, remove it and retry with cookie auth
+            if (retryOn403 && response.status === 403 && currentToken) {
+                localStorage.removeItem('riderToken');
+                currentToken = null;
+                response = await fetch(url, {
+                    ...options,
+                    credentials: 'same-origin',
+                    headers: options.headers || {}
+                });
+            }
+
+            return response;
+        }
+
+        async function setProtectedImage(imgEl, url) {
+            if (!url || !imgEl) return;
+
+            // If it's a public URL (e.g., Cloudinary), set directly to avoid CORS issues
+            if (/^https?:\/\//i.test(url)) {
+                imgEl.src = url;
+                return;
+            }
+
+            // Otherwise, treat as protected API route and fetch with token
+            try {
+                const response = await authFetch(url);
+                if (!response.ok) return;
+                const blob = await response.blob();
+                imgEl.src = URL.createObjectURL(blob);
+            } catch (error) {
+                console.error('Error loading image:', error);
+            }
+        }
 
         function updateCurrentDate() {
             const now = new Date();
@@ -852,10 +1085,20 @@
             });
             document.getElementById(sectionId).classList.add('active');
 
+            if (sectionId !== 'maps') {
+                stopLocationTracking();
+            }
+
             // Load section data
             switch (sectionId) {
                 case 'orders':
                     loadOrders();
+                    break;
+                case 'maps':
+                    setTimeout(() => {
+                        initMap();
+                        if (map) map.invalidateSize();
+                    }, 100);
                     break;
                 case 'earnings':
                     loadEarnings();
@@ -869,79 +1112,26 @@
             }
         }
 
-        // Listen for New Orders
-        socket.on('new_order', (data) => {
-            console.log('New Order Received:', data);
-
-            // Filter: If assignedTo is set, it must match my ID.
-            if (data.assignedTo && data.assignedTo !== riderId) {
-                return;
-            }
-
-            // Populate Modal
-            currentOrderMongoId = data._id; // Use the MongoDB _id for API calls
-            document.getElementById('modalOrderId').innerText = data.orderId;
-            document.getElementById('modalPickup').innerText = data.pickupLocation;
-            document.getElementById('modalDrop').innerText = data.dropLocation;
-            document.getElementById('modalAmount').innerText = data.totalAmount || data.amount;
-
-            // Show Modal
-            document.getElementById('notificationModal').style.display = 'block';
-
-            // Optional: Play Sound
-            // new Audio('/notification.mp3').play().catch(e => console.log('Audio play failed'));
-        });
-
-        async function acceptOrder() {
-            if (!currentOrderMongoId) return;
-            await fetch(`/api/rider/accept/${currentOrderMongoId}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'include'
-            });
-            document.getElementById('notificationModal').style.display = 'none';
-            alert('Order Accepted! 🚀');
-            loadOrders(); // Refresh orders list
-        }
-
-        async function rejectOrder() {
-            if (!currentOrderMongoId) return;
-            await fetch(`/api/rider/reject/${currentOrderMongoId}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'include'
-            });
-            document.getElementById('notificationModal').style.display = 'none';
-        }
-
-        async function fetchProfile() {
-            // Alias for loadRiderProfile to maintain compatibility
-            return loadRiderProfile();
-        }
-
         async function loadRiderProfile() {
             try {
-                const res = await fetch('/api/rider/profile', {
-                    credentials: 'include'
-                });
-                const data = await res.json();
-                if (data.success) {
+                const response = await authFetch('/api/rider/profile');
+
+                if (response.ok) {
+                    const data = await response.json();
                     riderData = data.rider;
-                    riderId = data.rider.id;
-
+                    initRiderNotifications(riderData?.id || riderData?._id);
                     updateProfileUI();
-
-                    // Set Toggle State
-                    const isOnline = data.rider.isOnline;
-                    document.getElementById('onlineToggle').checked = isOnline;
-                    updateOnlineUI(isOnline);
-
-                    if (isOnline) startLocationTracking();
+                } else if (response.status === 401) {
+                    logout();
                 } else {
-                    window.location.href = '/'; // Redirect to login if failed
+                    console.error('Failed to load profile:', response.status);
+                    document.getElementById('riderName').textContent = 'Error loading profile';
+                    document.getElementById('verificationStatus').textContent = 'Error';
+                    document.getElementById('verificationStatus').className = 'status-badge status-rejected';
                 }
-            } catch (e) {
-                console.error("Profile fetch failed", e);
+            } catch (error) {
+                console.error('Error loading profile:', error);
+                document.getElementById('riderName').textContent = 'Network Error';
             }
         }
 
@@ -949,35 +1139,44 @@
             if (!riderData) return;
 
             // Header
-            document.getElementById('riderName').textContent = riderData.name;
-            document.getElementById('headerAvatar').src = riderData.profilePhoto || '/default-avatar.png';
+            document.getElementById('riderName').textContent = riderData.name || 'Rider';
+            if (riderData.profilePhoto) {
+                setProtectedImage(document.getElementById('headerAvatar'), riderData.profilePhoto);
+            }
 
             // Profile section
-            document.getElementById('fullName').textContent = riderData.name;
-            document.getElementById('phoneNumber').textContent = riderData.phone;
+            document.getElementById('fullName').textContent = riderData.name || 'N/A';
+            document.getElementById('phoneNumber').textContent = riderData.phone || 'N/A';
             document.getElementById('emailAddress').textContent = riderData.email || 'Not provided';
-            document.getElementById('workLocation').textContent = riderData.Location;
-            document.getElementById('vehicleType').textContent = riderData.vehicleType;
+            document.getElementById('workLocation').textContent = riderData.Location || 'N/A';
+            document.getElementById('vehicleType').textContent = riderData.vehicleType || 'Not specified';
             document.getElementById('joinDate').textContent = new Date(riderData.createdAt).toLocaleDateString('en-IN');
-            document.getElementById('profileAvatar').src = riderData.profilePhoto || '/default-avatar.png';
             document.getElementById('totalDeliveries').textContent = riderData.totalDeliveries || 0;
+
+            if (riderData.profilePhoto) {
+                setProtectedImage(document.getElementById('profileAvatar'), riderData.profilePhoto);
+            }
 
             // Status badge
             const statusEl = document.getElementById('verificationStatus');
-            statusEl.textContent = riderData.verificationStatus;
-            statusEl.className = 'status-badge status-' + riderData.verificationStatus.toLowerCase();
+            statusEl.textContent = riderData.verificationStatus ? riderData.verificationStatus.charAt(0).toUpperCase() + riderData.verificationStatus.slice(1) : 'Pending';
+            statusEl.className = 'status-badge status-' + (riderData.verificationStatus || 'pending').toLowerCase();
         }
 
         async function loadDashboardStats() {
             try {
-                const res = await fetch('/api/rider/dashboard-stats', {
-                    credentials: 'include'
-                });
-                const data = await res.json();
-                if (data.success) {
-                    updateStatsUI(data);
+                const response = await authFetch('/api/rider/dashboard-stats');
+
+                if (response.ok) {
+                    const stats = await response.json();
+                    updateStatsUI(stats);
+                    if (stats.rider) {
+                        updateOnlineStatusUI(stats.rider.isOnline);
+                    }
                 }
-            } catch (e) { console.error(e); }
+            } catch (error) {
+                console.error('Error loading stats:', error);
+            }
         }
 
         function updateStatsUI(stats) {
@@ -991,74 +1190,21 @@
             document.getElementById('todayOrders').textContent = stats.todayOrders || 0;
         }
 
-        async function toggleOnline() {
-            const status = document.getElementById('onlineToggle').checked;
-            updateOnlineUI(status);
-
-            try {
-                await fetch('/api/rider/toggle-online', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    credentials: 'include',
-                    body: JSON.stringify({ status })
-                });
-
-                if (status) {
-                    startLocationTracking();
-                } else {
-                    stopLocationTracking();
-                }
-            } catch (e) {
-                console.error("Toggle failed", e);
-                document.getElementById('onlineToggle').checked = !status;
-                updateOnlineUI(!status);
-            }
-        }
-
-        function updateOnlineUI(isOnline) {
-            const text = document.getElementById('onlineStatusText');
-            text.innerText = isOnline ? "Online" : "Offline";
-            text.style.color = isOnline ? "white" : "rgba(255,255,255,0.7)";
-        }
-
-        function startLocationTracking() {
-            if (navigator.geolocation) {
-                navigator.geolocation.getCurrentPosition(sendLocation);
-                locationInterval = setInterval(() => {
-                    navigator.geolocation.getCurrentPosition(sendLocation);
-                }, 30000);
-            }
-        }
-
-        function stopLocationTracking() {
-            if (locationInterval) clearInterval(locationInterval);
-        }
-
-        async function sendLocation(position) {
-            const { latitude, longitude } = position.coords;
-            try {
-                await fetch('/api/rider/location', {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    credentials: 'include',
-                    body: JSON.stringify({ latitude, longitude })
-                });
-            } catch (e) { console.error("Location update failed", e); }
-        }
-
         async function loadOrders() {
             const content = document.getElementById('ordersContent');
             content.innerHTML = '<div class="loading">Loading orders...</div>';
 
             try {
-                // Use correct endpoint from riderControllers.js
-                const response = await fetch('/api/rider/my-orders', {
-                    credentials: 'include'
-                });
+                const response = await authFetch('/api/rider/orders');
 
                 if (response.ok) {
                     const data = await response.json();
-                    displayOrders(data.orders || []);
+                    const orders = data.orders || [];
+                    hasActiveOrderLock = orders.some((order) => {
+                        const normalized = String(order.status || '').toLowerCase();
+                        return ['accepted', 'picked_up', 'on_the_way'].includes(normalized);
+                    });
+                    displayOrders(orders);
                 }
             } catch (error) {
                 content.innerHTML = '<div class="message error">Error loading orders</div>';
@@ -1070,45 +1216,148 @@
                 document.getElementById('ordersContent').innerHTML = '<p>No orders found.</p>';
                 return;
             }
+            ordersIndex = {};
 
             let html = `
+                <div class="table-responsive">
                 <table class="orders-table">
                     <thead>
                         <tr>
                             <th>Order ID</th>
+                            <th>Customer</th>
                             <th>Pickup Location</th>
                             <th>Delivery Location</th>
                             <th>Status</th>
-                            <th>Amount</th>
+                            <th>Earnings</th>
                             <th>Date</th>
+                            <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
             `;
 
             orders.forEach(order => {
-                const statusClass = 'status-' + order.status.toLowerCase().replace(' ', '_');
+                ordersIndex[order._id] = order;
+                const normalizedStatus = String(order.status || '').toLowerCase();
+                const statusClass = 'status-' + order.status.toLowerCase().replace(' ', '-');
+
+                let actionButtons = '';
+                const pickup = order.pickupAddress || order.pickupLocation || 'N/A';
+                const delivery = order.deliveryAddress || order.deliveryLocation || 'N/A';
+
+                if (!['delivered', 'cancelled'].includes(normalizedStatus)) {
+                    actionButtons += `<button class="btn btn-primary btn-sm" onclick="viewRouteById('${order._id}')">Route</button>`;
+
+                    if (normalizedStatus === 'accepted') {
+                        actionButtons += `<button class="btn btn-success btn-sm" onclick="pickUpOrderAction('${order._id}')">Mark Picked Up</button>`;
+                    } else if (normalizedStatus === 'picked_up') {
+                        actionButtons += `<button class="btn btn-success btn-sm" onclick="startDeliveryAction('${order._id}')">Start Delivery</button>`;
+                    } else if (normalizedStatus === 'on_the_way') {
+                        actionButtons += `<button class="btn btn-success btn-sm" onclick="completeDeliveryAction('${order._id}')">Complete (OTP)</button>`;
+                    }
+                } else {
+                    actionButtons = '<span style="color:#999; font-size:0.8rem;">Completed</span>';
+                }
+
                 html += `
                     <tr>
-                        <td>#${order.orderId}</td>
-                        <td>${order.pickupLocation}</td>
-                        <td>${order.dropLocation}</td>
+                        <td>#${order._id.slice(-6)}</td>
+                        <td>${order.customerName || 'Customer'}</td>
+                        <td>${order.pickupAddress || order.pickupLocation}</td>
+                        <td>${order.deliveryAddress || order.deliveryLocation}</td>
                         <td><span class="order-status ${statusClass}">${order.status}</span></td>
-                        <td>₹${order.totalAmount || 0}</td>
+                        <td>₹${order.earnings || 50}</td>
                         <td>${new Date(order.createdAt).toLocaleDateString()}</td>
+                        <td>${actionButtons}</td>
                     </tr>
                 `;
             });
 
-            html += '</tbody></table>';
+            html += '</tbody></table></div>';
             document.getElementById('ordersContent').innerHTML = html;
         }
 
-        async function loadEarnings() {
+        async function pickUpOrderAction(orderId) {
+            if (!confirm('Mark this order as picked up?')) return;
             try {
-                const response = await fetch('/api/rider/earnings', {
-                    credentials: 'include'
+                const response = await authFetch(`/api/rider/pickup/${orderId}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' }
                 });
+                if (response.ok) {
+                    loadOrders();
+                    loadDashboardStats();
+                } else {
+                    const data = await response.json();
+                    alert(data.message || 'Failed to update order');
+                }
+            } catch (error) {
+                alert('Network error');
+            }
+        }
+
+        async function startDeliveryAction(orderId) {
+            if (!confirm('Start delivery for this order?')) return;
+            try {
+                const response = await authFetch(`/api/rider/start-delivery/${orderId}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+                if (response.ok) {
+                    loadOrders();
+                    loadDashboardStats();
+                } else {
+                    const data = await response.json();
+                    alert(data.message || 'Failed to start delivery');
+                }
+            } catch (error) {
+                alert('Network error');
+            }
+        }
+
+        async function completeDeliveryAction(orderId) {
+            const otp = prompt('Enter delivery OTP from customer:');
+            if (!otp) return;
+            try {
+                const response = await authFetch(`/api/rider/verify-otp/${orderId}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ otp: String(otp).trim() })
+                });
+                if (response.ok) {
+                    hasActiveOrderLock = false;
+                    loadOrders();
+                    loadDashboardStats();
+                } else {
+                    const data = await response.json();
+                    alert(data.message || 'Failed to complete delivery');
+                }
+            } catch (error) {
+                alert('Network error');
+            }
+        }
+
+        function viewRouteById(orderId) {
+            const order = ordersIndex[orderId];
+            if (!order) return;
+            const pickup = order.pickupAddress || order.pickupLocation || 'N/A';
+            const delivery = order.deliveryAddress || order.deliveryLocation || 'N/A';
+            viewRoute(pickup, delivery);
+        }
+
+        function viewRoute(pickup, delivery) {
+            switchSection('maps');
+            const panel = document.getElementById('routeInfoPanel');
+            panel.style.display = 'block';
+            document.getElementById('routePickup').textContent = pickup;
+            document.getElementById('routeDelivery').textContent = delivery;
+            document.getElementById('maps').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        async function loadEarnings() {
+            const filter = document.getElementById('earningsFilter') ? document.getElementById('earningsFilter').value : 'all';
+            try {
+                const response = await authFetch(`/api/rider/earnings?filter=${filter}`);
 
                 if (response.ok) {
                     const earnings = await response.json();
@@ -1129,7 +1378,7 @@
             let html = '<div class="loading">No transactions found.</div>';
 
             if (transactions.length > 0) {
-                html = '<table class="orders-table"><thead><tr><th>Date</th><th>Description</th><th>Amount</th><th>Status</th></tr></thead><tbody>';
+                html = '<div class="table-responsive"><table class="orders-table"><thead><tr><th>Date</th><th>Description</th><th>Amount</th><th>Status</th></tr></thead><tbody>';
                 transactions.forEach(tx => {
                     html += `<tr>
                         <td>${new Date(tx.date).toLocaleDateString()}</td>
@@ -1138,7 +1387,7 @@
                         <td>${tx.status}</td>
                     </tr>`;
                 });
-                html += '</tbody></table>';
+                html += '</tbody></table></div>';
             }
 
             document.getElementById('transactionsContent').innerHTML = html;
@@ -1146,44 +1395,61 @@
 
         async function loadDocuments() {
             try {
-                const response = await fetch('/api/rider/documents', {
-                    credentials: 'include'
-                });
+                const response = await authFetch('/api/rider/documents');
 
                 if (response.ok) {
                     const data = await response.json();
-                    displayDocuments(data.documents || {});
+                    displayDocuments(data.documents, data.rider);
                 }
             } catch (error) {
                 document.getElementById('documentsContent').innerHTML = '<div class="message error">Error loading documents</div>';
             }
         }
 
-        function displayDocuments(documents) {
-            let html = '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px;">';
+        function displayDocuments(documents, rider) {
+            let html = '<div style="margin-bottom: 30px;">';
+            html += '<h3>Rider Information</h3>';
+            html += '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 30px;">';
+            html += `<div><strong>Name:</strong> ${rider.name}</div>`;
+            html += `<div><strong>Phone:</strong> ${rider.phone}</div>`;
+            html += `<div><strong>Email:</strong> ${rider.email || 'Not provided'}</div>`;
+            html += `<div><strong>Location:</strong> ${rider.Location}</div>`;
+            html += `<div><strong>Vehicle Type:</strong> ${rider.vehicleType}</div>`;
+            html += `<div><strong>Join Date:</strong> ${new Date(rider.createdAt).toLocaleDateString('en-IN')}</div>`;
+            html += `<div><strong>Total Deliveries:</strong> ${rider.totalDeliveries}</div>`;
+            html += '</div></div>';
+
+            html += '<h3>Uploaded Documents</h3>';
+            html += '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 20px;">';
 
             const docTypes = [
-                { key: 'selfiePhoto', label: 'Selfie with ID' },
-                { key: 'Aadhar', label: 'Aadhar Card' },
-                { key: 'PanCardDetails', label: 'PAN Card' },
-                { key: 'licenseNumber', label: 'Driving License' },
-                { key: 'Rcnumber', label: 'RC Book' }
+                { key: 'selfiePhoto', label: 'Selfie with ID', number: null },
+                { key: 'Aadhar', label: 'Aadhar Card', number: 'aadharNumber' },
+                { key: 'PanCardDetails', label: 'PAN Card', number: 'panNumber' },
+                { key: 'licenseNumber', label: 'Driving License', number: 'licenseNumberText' },
+                { key: 'Rcnumber', label: 'RC Book', number: 'rcNumber' }
             ];
 
             docTypes.forEach(doc => {
                 const uploaded = documents[doc.key];
+                const imageUrl = uploaded && /^https?:\/\//i.test(uploaded)
+                    ? uploaded
+                    : `/api/rider/documents/${doc.key}/${rider.id}`;
                 html += `
-                    <div style="border: 1px solid #ddd; border-radius: 8px; padding: 15px; text-align: center;">
-                        <h4>${doc.label}</h4>
+                    <div style="border: 1px solid #ddd; border-radius: 8px; padding: 15px; text-align: center; background: ${uploaded ? '#f8fff8' : '#fff8f8'};">
+                        <h4 style="margin-bottom:10px;">${doc.label}</h4>
                         ${uploaded ?
-                        '<span style="color: var(--success);">✓ Uploaded</span>' :
-                        '<span style="color: var(--danger);">✗ Not Uploaded</span>'}
+                        '<span style="color: var(--success); font-weight: bold;">✓ Uploaded</span>' :
+                        '<span style="color: var(--danger); font-weight: bold;">✗ Not Uploaded</span>'}
+                        ${uploaded ? `<br><img data-protected-src="${imageUrl}" alt="${doc.label}" style="max-width: 100%; max-height: 150px; margin-top: 10px; border-radius: 4px; object-fit: contain;">` : ''}
+                        ${doc.number && documents[doc.number] ? `<br><small><strong>${doc.label} Number:</strong> ${documents[doc.number]}</small>` : ''}
                     </div>
                 `;
             });
 
             html += '</div>';
             document.getElementById('documentsContent').innerHTML = html;
+            loadProtectedImages();
 
             // Update status
             const allUploaded = docTypes.every(doc => documents[doc.key]);
@@ -1192,13 +1458,24 @@
             statusEl.className = 'status-badge status-' + (allUploaded ? 'approved' : 'pending');
         }
 
-        function loadSettings() {
-            if (!riderData) return;
+        function loadProtectedImages() {
+            const images = document.querySelectorAll('img[data-protected-src]');
+            images.forEach(img => {
+                const url = img.getAttribute('data-protected-src');
+                setProtectedImage(img, url);
+            });
+        }
 
-            document.getElementById('settingsPhone').value = riderData.phone;
+        function loadSettings() {
+            if (!riderData) {
+                console.error('Rider data not available');
+                return;
+            }
+
+            document.getElementById('settingsPhone').value = riderData.phone || '';
             document.getElementById('settingsEmail').value = riderData.email || '';
-            document.getElementById('settingsLocation').value = riderData.Location;
-            document.getElementById('settingsVehicle').value = riderData.vehicleType;
+            document.getElementById('settingsLocation').value = riderData.Location || '';
+            document.getElementById('settingsVehicle').value = riderData.vehicleType || 'bike';
         }
 
         async function updateSettings(event) {
@@ -1212,12 +1489,9 @@
             };
 
             try {
-                const response = await fetch('/api/rider/profile', {
+                const response = await authFetch('/api/rider/profile', {
                     method: 'PUT',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    credentials: 'include',
+                    headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(data)
                 });
 
@@ -1248,9 +1522,8 @@
             formData.append('profilePhoto', file);
 
             try {
-                const response = await fetch('/api/rider/profile/photo', {
+                const response = await authFetch('/api/rider/profile/photo', {
                     method: 'POST',
-                    credentials: 'include',
                     body: formData
                 });
 
@@ -1267,6 +1540,458 @@
             }
         }
 
+        async function uploadDocuments(event) {
+            event.preventDefault();
+
+            const formData = new FormData();
+            const files = {
+                selfiePhoto: document.getElementById('selfiePhoto').files[0],
+                Aadhar: document.getElementById('Aadhar').files[0],
+                PanCardDetails: document.getElementById('PanCardDetails').files[0],
+                licenseNumber: document.getElementById('licenseNumber').files[0],
+                Rcnumber: document.getElementById('Rcnumber').files[0]
+            };
+
+            // Only append files that are selected
+            Object.keys(files).forEach(key => {
+                if (files[key]) {
+                    formData.append(key, files[key]);
+                }
+            });
+
+            if (formData.entries().next().done) {
+                document.getElementById('uploadMessage').innerHTML = '<div class="message error">Please select at least one document to upload.</div>';
+                return;
+            }
+
+            try {
+                const response = await authFetch('/api/rider/documents/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const result = await response.json();
+                const messageDiv = document.getElementById('uploadMessage');
+
+                if (response.ok) {
+                    messageDiv.innerHTML = '<div class="message success">Documents uploaded successfully!</div>';
+                    // Reload documents to show updated status
+                    loadDocuments();
+                } else {
+                    messageDiv.innerHTML = `<div class="message error">${result.message}</div>`;
+                }
+            } catch (error) {
+                document.getElementById('uploadMessage').innerHTML = '<div class="message error">Network error. Please try again.</div>';
+            }
+        }
+
+        async function toggleOnlineStatus() {
+            const btn = document.getElementById('onlineStatusBtn');
+            const isOnline = btn.classList.contains('online');
+            const newStatus = !isOnline;
+
+            try {
+                const response = await authFetch('/api/rider/toggle-online', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status: newStatus })
+                });
+
+                const data = await response.json();
+
+                if (response.ok && data.success) {
+                    updateOnlineStatusUI(data.isOnline);
+                } else {
+                    alert('Failed to update status: ' + (data.message || 'Unknown error'));
+                    updateOnlineStatusUI(isOnline); // Revert
+                }
+            } catch (error) {
+                console.error('Error toggling status:', error);
+                updateOnlineStatusUI(isOnline); // Revert
+            }
+        }
+
+        function showRiderNotification(title, message) {
+            const existing = document.querySelector('.notify-toast');
+            if (existing) existing.remove();
+
+            const toast = document.createElement('div');
+            toast.className = 'notify-toast';
+            toast.innerHTML = `<h4>${title}</h4><p>${message}</p>`;
+            document.body.appendChild(toast);
+            setTimeout(() => toast.remove(), 7000);
+        }
+
+        function handleAssignedOrderNotification(payload = {}) {
+            if (hasActiveOrderLock) {
+                showRiderNotification('Order Skipped', 'Complete your current active order to receive new orders.');
+                return;
+            }
+
+            const orderCode = payload.orderCode || payload.orderId || 'Order';
+            const pickup = payload.pickupLocation || 'N/A';
+            const drop = payload.dropLocation || 'N/A';
+            const amount = payload.totalAmount || payload.amount || 0;
+            const message = `${orderCode}: ${pickup} -> ${drop} (₹${amount})`;
+
+            showRiderNotification('New Order Request', message);
+            showOrderRequestModal(payload);
+        }
+
+        function setOrderRequestStatus(message = '') {
+            const statusEl = document.getElementById('orderRequestStatus');
+            if (statusEl) statusEl.textContent = message;
+        }
+
+        function setIncomingActionButtons(disabled) {
+            const acceptBtn = document.getElementById('orderAcceptBtn');
+            const rejectBtn = document.getElementById('orderRejectBtn');
+            if (acceptBtn) acceptBtn.disabled = disabled;
+            if (rejectBtn) rejectBtn.disabled = disabled;
+        }
+
+        function getIncomingOrderDbId(payload = {}) {
+            return payload._id || payload.dbOrderId || payload.id || null;
+        }
+
+        function parseLatLng(coords = null) {
+            if (!coords || typeof coords !== 'object') return null;
+            const lat = Number(coords.latitude ?? coords.lat);
+            const lng = Number(coords.longitude ?? coords.lng ?? coords.lon);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+            return { lat, lng };
+        }
+
+        function getDistanceMeters(lat1, lng1, lat2, lng2) {
+            const toRad = (v) => (v * Math.PI) / 180;
+            const R = 6371000;
+            const dLat = toRad(lat2 - lat1);
+            const dLng = toRad(lng2 - lng1);
+            const a =
+                Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+                Math.sin(dLng / 2) * Math.sin(dLng / 2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            return R * c;
+        }
+
+        async function sendRiderLocationUpdate(lat, lng, address = '', force = false) {
+            const now = Date.now();
+            const minIntervalMs = 8000;
+            const minDistanceMeters = 20;
+
+            if (!force && lastLocationSentAt && (now - lastLocationSentAt) < minIntervalMs) {
+                return;
+            }
+
+            if (!force && lastSentCoords) {
+                const moved = getDistanceMeters(lastSentCoords.lat, lastSentCoords.lng, lat, lng);
+                if (moved < minDistanceMeters) return;
+            }
+
+            try {
+                const payload = {
+                    latitude: lat,
+                    longitude: lng,
+                    Location: address || riderData?.Location || ''
+                };
+                await authFetch('/api/rider/location', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                lastLocationSentAt = now;
+                lastSentCoords = { lat, lng };
+            } catch (error) {
+                // Keep map tracking functional even if location API temporarily fails.
+            }
+        }
+
+        async function geocodeAddress(address = '') {
+            const q = String(address || '').trim();
+            if (!q) return null;
+            try {
+                const response = await authFetch(`/api/rider/map/geocode?address=${encodeURIComponent(q)}`);
+                if (!response.ok) return null;
+                const result = await response.json();
+                const lat = Number(result?.coordinates?.latitude);
+                const lng = Number(result?.coordinates?.longitude);
+                if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+                return { lat, lng };
+            } catch (error) {
+                return null;
+            }
+        }
+
+        async function resolveIncomingPoint(payload = {}, type) {
+            if (type === 'pickup') {
+                return parseLatLng(payload.pickupCoordinates) || await geocodeAddress(payload.pickupLocation || '');
+            }
+            return parseLatLng(payload.dropCoordinates) || await geocodeAddress(payload.dropLocation || '');
+        }
+
+        async function fetchRoadRoute(startPoint, endPoint) {
+            if (!startPoint || !endPoint) return null;
+            try {
+                const query = `pickupLat=${encodeURIComponent(startPoint.lat)}&pickupLng=${encodeURIComponent(startPoint.lng)}&dropLat=${encodeURIComponent(endPoint.lat)}&dropLng=${encodeURIComponent(endPoint.lng)}`;
+                const response = await authFetch(`/api/rider/map/route?${query}`);
+                if (!response.ok) return null;
+                const data = await response.json();
+                if (!data?.route?.geometry?.coordinates) {
+                    return null;
+                }
+                return data.route;
+            } catch (error) {
+                return null;
+            }
+        }
+
+        async function drawIncomingOrderRoute(payload = {}) {
+            const mapEl = document.getElementById('orderRequestMap');
+            if (!mapEl || typeof L === 'undefined') return;
+
+            if (!incomingOrderMap) {
+                incomingOrderMap = L.map('orderRequestMap', {
+                    zoomControl: true,
+                    attributionControl: true
+                }).setView([20.5937, 78.9629], 5);
+
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    attribution: '© OpenStreetMap contributors'
+                }).addTo(incomingOrderMap);
+            }
+
+            if (incomingRouteLayer) incomingOrderMap.removeLayer(incomingRouteLayer);
+            if (incomingPickupMarker) incomingOrderMap.removeLayer(incomingPickupMarker);
+            if (incomingDropMarker) incomingOrderMap.removeLayer(incomingDropMarker);
+            if (incomingRiderMarker) incomingOrderMap.removeLayer(incomingRiderMarker);
+            if (incomingRiderToPickupLayer) incomingOrderMap.removeLayer(incomingRiderToPickupLayer);
+
+            setOrderRequestStatus('Loading route map...');
+
+            const [pickupPoint, dropPoint] = await Promise.all([
+                resolveIncomingPoint(payload, 'pickup'),
+                resolveIncomingPoint(payload, 'drop')
+            ]);
+
+            if (pickupPoint) {
+                incomingPickupMarker = L.marker([pickupPoint.lat, pickupPoint.lng]).addTo(incomingOrderMap)
+                    .bindPopup('Pickup');
+            }
+
+            if (dropPoint) {
+                incomingDropMarker = L.marker([dropPoint.lat, dropPoint.lng]).addTo(incomingOrderMap)
+                    .bindPopup('Delivery');
+            }
+
+            if (pickupPoint && dropPoint) {
+                const roadRoute = await fetchRoadRoute(pickupPoint, dropPoint);
+                if (roadRoute) {
+                    const latLngs = roadRoute.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+                    incomingRouteLayer = L.polyline(latLngs, {
+                        color: '#16a34a',
+                        weight: 4,
+                        opacity: 0.8
+                    }).addTo(incomingOrderMap);
+
+                    const km = (Number(roadRoute.distance || 0) / 1000).toFixed(1);
+                    const mins = Math.max(1, Math.round(Number(roadRoute.duration || 0) / 60));
+                    setOrderRequestStatus(`Green: Pickup -> Delivery (${km} km, ~${mins} min).`);
+                } else {
+                    incomingRouteLayer = L.polyline(
+                        [
+                            [pickupPoint.lat, pickupPoint.lng],
+                            [dropPoint.lat, dropPoint.lng]
+                        ],
+                        { color: '#16a34a', weight: 4, opacity: 0.75 }
+                    ).addTo(incomingOrderMap);
+                    setOrderRequestStatus('Green: Pickup -> Delivery (direct line).');
+                }
+
+                if (currentRiderPoint) {
+                    incomingRiderMarker = L.marker([currentRiderPoint.lat, currentRiderPoint.lng]).addTo(incomingOrderMap)
+                        .bindPopup('Your Location');
+                    incomingRiderToPickupLayer = L.polyline(
+                        [
+                            [currentRiderPoint.lat, currentRiderPoint.lng],
+                            [pickupPoint.lat, pickupPoint.lng]
+                        ],
+                        { color: '#2563eb', weight: 3, opacity: 0.85, dashArray: '8,8' }
+                    ).addTo(incomingOrderMap);
+                    setOrderRequestStatus(`${document.getElementById('orderRequestStatus').textContent} Blue: You -> Pickup.`);
+                }
+
+                const layers = [];
+                if (incomingRouteLayer) layers.push(incomingRouteLayer);
+                if (incomingRiderToPickupLayer) layers.push(incomingRiderToPickupLayer);
+                if (layers.length > 0) {
+                    const group = L.featureGroup(layers);
+                    incomingOrderMap.fitBounds(group.getBounds(), { padding: [30, 30] });
+                }
+            } else if (pickupPoint || dropPoint) {
+                const onePoint = pickupPoint || dropPoint;
+                incomingOrderMap.setView([onePoint.lat, onePoint.lng], 15);
+                setOrderRequestStatus('Only one location found. You can still accept or reject.');
+            } else {
+                incomingOrderMap.setView([20.5937, 78.9629], 5);
+                setOrderRequestStatus('Route map unavailable for this order.');
+            }
+
+            setTimeout(() => incomingOrderMap.invalidateSize(), 50);
+        }
+
+        function showOrderRequestModal(payload = {}) {
+            incomingOrderPayload = payload || {};
+            const orderCode = payload.orderCode || payload.orderId || '-';
+            const pickup = payload.pickupLocation || 'N/A';
+            const drop = payload.dropLocation || 'N/A';
+            const amount = payload.totalAmount || payload.amount || 0;
+
+            document.getElementById('orderRequestCode').textContent = orderCode;
+            document.getElementById('orderRequestPickup').textContent = pickup;
+            document.getElementById('orderRequestDrop').textContent = drop;
+            document.getElementById('orderRequestAmount').textContent = `₹${amount}`;
+            setIncomingActionButtons(false);
+            setOrderRequestStatus('');
+
+            const modal = document.getElementById('orderRequestModal');
+            modal.classList.add('active');
+
+            drawIncomingOrderRoute(incomingOrderPayload);
+        }
+
+        function closeOrderRequestModal() {
+            const modal = document.getElementById('orderRequestModal');
+            modal.classList.remove('active');
+            incomingOrderPayload = null;
+            setOrderRequestStatus('');
+        }
+
+        async function respondToIncomingOrder(action) {
+            const payload = incomingOrderPayload || {};
+            const dbOrderId = getIncomingOrderDbId(payload);
+            if (!dbOrderId) {
+                setOrderRequestStatus('Order id missing. Please refresh and try again.');
+                return;
+            }
+
+            const endpoint = action === 'accept'
+                ? `/api/rider/accept/${dbOrderId}`
+                : `/api/rider/reject/${dbOrderId}`;
+
+            setIncomingActionButtons(true);
+            setOrderRequestStatus(`${action === 'accept' ? 'Accepting' : 'Rejecting'} order...`);
+
+            try {
+                const response = await authFetch(endpoint, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+
+                if (!response.ok) {
+                    let message = 'Request failed';
+                    try {
+                        const data = await response.json();
+                        message = data.message || message;
+                    } catch (e) {
+                        // ignore parse failure
+                    }
+                    setOrderRequestStatus(message);
+                    setIncomingActionButtons(false);
+                    return;
+                }
+
+                closeOrderRequestModal();
+                if (action === 'accept') {
+                    hasActiveOrderLock = true;
+                }
+                showRiderNotification(
+                    action === 'accept' ? 'Order Accepted' : 'Order Rejected',
+                    `${payload.orderCode || payload.orderId || 'Order'} ${action === 'accept' ? 'accepted' : 'rejected'} successfully.`
+                );
+                loadOrders();
+                loadDashboardStats();
+            } catch (error) {
+                setOrderRequestStatus('Network error. Please try again.');
+                setIncomingActionButtons(false);
+            }
+        }
+
+        document.addEventListener('keydown', (event) => {
+            if (event.key !== 'Escape') return;
+            const modal = document.getElementById('orderRequestModal');
+            if (modal && modal.classList.contains('active')) {
+                closeOrderRequestModal();
+            }
+        });
+
+        document.getElementById('orderRequestModal').addEventListener('click', (event) => {
+            if (event.target && event.target.id === 'orderRequestModal') {
+                closeOrderRequestModal();
+            }
+        });
+
+        function ensureRiderSocket() {
+            if (riderSocket) return riderSocket;
+            if (typeof io === 'undefined') return null;
+
+            riderSocket = io();
+
+            riderSocket.on('connect', () => {
+                const currentRiderId = String(riderData?.id || riderData?._id || '');
+                if (currentRiderId) {
+                    riderSocket.emit('register_rider', { riderId: currentRiderId });
+                }
+            });
+
+            riderSocket.on('rider_order_assigned', (payload) => {
+                handleAssignedOrderNotification(payload);
+            });
+
+            // Fallback for legacy broadcast event flow
+            riderSocket.on('new_order', (payload = {}) => {
+                const currentRiderId = String(riderData?.id || riderData?._id || '');
+                const assignedTo = String(payload.assignedTo || '');
+                if (!assignedTo || !currentRiderId || assignedTo === currentRiderId) {
+                    handleAssignedOrderNotification(payload);
+                }
+            });
+
+            riderSocket.on('order_taken', (payload = {}) => {
+                const currentOrderId = String(getIncomingOrderDbId(incomingOrderPayload) || '');
+                const takenOrderId = String(payload.orderId || '');
+                const currentRiderId = String(riderData?.id || riderData?._id || '');
+                const acceptedByRiderId = String(payload.riderId || '');
+
+                if (!currentOrderId || !takenOrderId || currentOrderId !== takenOrderId) return;
+                if (currentRiderId && acceptedByRiderId && currentRiderId === acceptedByRiderId) return;
+
+                closeOrderRequestModal();
+                loadOrders();
+                loadDashboardStats();
+            });
+
+            return riderSocket;
+        }
+
+        function initRiderNotifications(riderId) {
+            const socket = ensureRiderSocket();
+            if (!socket || !riderId) return;
+
+            socket.emit('register_rider', { riderId });
+        }
+
+        function updateOnlineStatusUI(isOnline) {
+            const btn = document.getElementById('onlineStatusBtn');
+            if (isOnline) {
+                btn.className = 'status-toggle-btn online';
+                btn.innerHTML = '🟢 Online';
+            } else {
+                btn.className = 'status-toggle-btn offline';
+                btn.innerHTML = '🔴 Offline';
+            }
+        }
+
         function requestPayment() {
             alert('Payment request feature coming soon!');
         }
@@ -1280,10 +2005,158 @@
             loadOrders();
         }
 
-        function logout() {
-            // Clear any local storage if used, but mainly rely on cookie clearing or redirect
-            window.location.href = 'index.html';
+        async function logout() {
+            localStorage.removeItem('riderToken');
+            currentToken = null;
+            if (riderSocket) {
+                riderSocket.disconnect();
+                riderSocket = null;
+            }
+            try {
+                await fetch('/api/auth/logout', {
+                    method: 'POST',
+                    credentials: 'same-origin'
+                });
+            } catch (error) {
+                console.warn('Logout request failed:', error);
+            }
+            window.location.href = '/';
         }
+
+        function getCurrentPosition() {
+            return new Promise((resolve, reject) => {
+                if (!navigator.geolocation) {
+                    reject(new Error('Geolocation not supported'));
+                    return;
+                }
+                navigator.geolocation.getCurrentPosition(
+                    resolve,
+                    reject,
+                    { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+                );
+            });
+        }
+
+        function stopLocationTracking() {
+            if (locationWatchId !== null && navigator.geolocation) {
+                navigator.geolocation.clearWatch(locationWatchId);
+                locationWatchId = null;
+            }
+        }
+
+        function startLocationTracking() {
+            if (!navigator.geolocation || locationWatchId !== null || !map) return;
+
+            locationWatchId = navigator.geolocation.watchPosition(
+                async (position) => {
+                    const lat = position.coords.latitude;
+                    const lng = position.coords.longitude;
+                    const accuracy = position.coords.accuracy;
+                    await updateMapMarker(lat, lng, accuracy);
+                },
+                (error) => {
+                    console.error('Live location tracking error:', error);
+                },
+                { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+            );
+        }
+
+        async function updateMapMarker(lat, lng, accuracy = null) {
+            currentRiderPoint = { lat, lng };
+            if (marker) map.removeLayer(marker);
+
+            let popupHtml = `
+                <b>Current Location</b><br>
+                Lat: ${Number(lat).toFixed(6)}, Lng: ${Number(lng).toFixed(6)}
+            `;
+            let resolvedAddress = '';
+            if (Number.isFinite(accuracy)) {
+                popupHtml += `<br>Accuracy: ±${Math.round(accuracy)} m`;
+            }
+
+            try {
+                const response = await authFetch(`/api/rider/map/reverse-geocode?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`);
+                if (response.ok) {
+                    const data = await response.json();
+                    if (data?.address) {
+                        resolvedAddress = data.address;
+                        popupHtml = `<b>Current Location</b><br>${data.address}`;
+                        popupHtml += `<br>Lat: ${Number(lat).toFixed(6)}, Lng: ${Number(lng).toFixed(6)}`;
+                        if (Number.isFinite(accuracy)) {
+                            popupHtml += `<br>Accuracy: ±${Math.round(accuracy)} m`;
+                        }
+                    }
+                }
+                if (!resolvedAddress) {
+                    popupHtml = `<b>Current Location</b><br>Lat: ${Number(lat).toFixed(6)}, Lng: ${Number(lng).toFixed(6)}`;
+                    if (Number.isFinite(accuracy)) {
+                        popupHtml += `<br>Accuracy: ±${Math.round(accuracy)} m`;
+                    }
+                }
+            } catch (error) {
+                console.error('Geocoding error:', error);
+            }
+
+            marker = L.marker([lat, lng]).addTo(map)
+                .bindPopup(popupHtml).openPopup();
+            map.setView([lat, lng], 15);
+
+            await sendRiderLocationUpdate(lat, lng, resolvedAddress);
+        }
+
+        async function initMap() {
+            if (map) return;
+
+            try {
+                const position = await getCurrentPosition();
+                const lat = position.coords.latitude;
+                const lng = position.coords.longitude;
+                const accuracy = position.coords.accuracy;
+
+                map = L.map('mapContainer').setView([lat, lng], 15);
+
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    attribution: '© OpenStreetMap contributors'
+                }).addTo(map);
+
+                L.control.scale().addTo(map);
+                setTimeout(() => map.invalidateSize(), 0);
+                await updateMapMarker(lat, lng, accuracy);
+                startLocationTracking();
+            } catch (error) {
+                alert('Location access is required to open Live Map.');
+            }
+        }
+
+        async function refreshLocation() {
+            if (!map) {
+                await initMap();
+                return;
+            }
+
+            try {
+                const position = await getCurrentPosition();
+                const lat = position.coords.latitude;
+                const lng = position.coords.longitude;
+                const accuracy = position.coords.accuracy;
+                await updateMapMarker(lat, lng, accuracy);
+                startLocationTracking();
+            } catch (error) {
+                alert('Could not get current location.');
+            }
+        }
+
+        function panMap(direction) {
+            if (!map) return;
+            const offset = 150; // pixels to pan
+            if (direction === 'north') map.panBy([0, -offset]);
+            if (direction === 'south') map.panBy([0, offset]);
+            if (direction === 'east') map.panBy([offset, 0]);
+            if (direction === 'west') map.panBy([-offset, 0]);
+        }
+
+        window.addEventListener('beforeunload', stopLocationTracking);
+
     </script>
 </body>
 

@@ -57,6 +57,7 @@ io.on('connection', (socket) => {
         if (!riderId) return;
         socket.data.riderId = riderId;
         addRiderSocket(riderId, socket.id);
+        socket.join(`rider:${riderId}`);
     });
 
     socket.on('admin_order_decision', (payload = {}) => {
@@ -178,3 +179,5 @@ const startServer = async () => {
 };
 
 startServer();
+
+

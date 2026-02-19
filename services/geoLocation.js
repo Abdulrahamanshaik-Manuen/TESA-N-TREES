@@ -90,3 +90,52 @@ export const getAddress = async (latitude, longitude) => {
         return null;
     }
 };
+
+/**
+ * Function to get drivable route between two coordinates.
+ * @param {{lat:number,lng:number}} startPoint
+ * @param {{lat:number,lng:number}} endPoint
+ * @returns {Promise<{distance:number,duration:number,geometry:object} | null>}
+ */
+export const getRoadRoute = async (startPoint, endPoint) => {
+    const startLat = Number(startPoint?.lat);
+    const startLng = Number(startPoint?.lng);
+    const endLat = Number(endPoint?.lat);
+    const endLng = Number(endPoint?.lng);
+
+    if (
+        !Number.isFinite(startLat) ||
+        !Number.isFinite(startLng) ||
+        !Number.isFinite(endLat) ||
+        !Number.isFinite(endLng)
+    ) {
+        return null;
+    }
+
+    const start = `${startLng},${startLat}`;
+    const end = `${endLng},${endLat}`;
+    const url = `https://router.project-osrm.org/route/v1/driving/${start};${end}?overview=full&geometries=geojson`;
+
+    try {
+        const response = await fetch(url);
+        if (!response.ok) return null;
+
+        const data = await response.json();
+        if (!data || data.code !== 'Ok' || !Array.isArray(data.routes) || data.routes.length === 0) {
+            return null;
+        }
+
+        const route = data.routes[0];
+        if (!route?.geometry?.coordinates || !Array.isArray(route.geometry.coordinates)) {
+            return null;
+        }
+
+        return {
+            distance: Number(route.distance || 0),
+            duration: Number(route.duration || 0),
+            geometry: route.geometry
+        };
+    } catch (error) {
+        return null;
+    }
+};

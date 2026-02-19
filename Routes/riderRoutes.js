@@ -25,7 +25,10 @@ import {
     getRiderEarnings,
     getRiderDocuments,
     riderOnline,
-    riderOffline
+    riderOffline,
+    reverseGeocode,
+    geocodeAddress,
+    getRoute
 } from '../Controllers/riderControllers.js';
 import { authenticateToken, authenticateRider } from '../Middlewares/authMiddleware.js';
 
@@ -85,6 +88,9 @@ router.post('/toggle-online', authenticateRider, toggleOnlineStatus);
 router.post('/online', authenticateRider, riderOnline);
 router.post('/offline', authenticateRider, riderOffline);
 router.put('/location', authenticateRider, updateLocation);
+router.get('/map/reverse-geocode', authenticateRider, reverseGeocode);
+router.get('/map/geocode', authenticateRider, geocodeAddress);
+router.get('/map/route', authenticateRider, getRoute);
 
 // Order Management
 router.get('/orders', authenticateRider, getMyOrders);

@@ -61,7 +61,7 @@ export const loginAdmin = async (req, res) => {
  */
 export const createOrder = async (req, res) => {
     try {
-        const { pickup, drop, items, amount, pickupCoordinates, dropCoordinates, riderId } = req.body;
+        const { pickup, drop, items, amount, pickupCoordinates, dropCoordinates } = req.body;
 
         let pCoords = pickupCoordinates;
         let dCoords = dropCoordinates;
@@ -88,15 +88,6 @@ export const createOrder = async (req, res) => {
             console.log(`📍 Generated Drop Address:`, dAddress);
         }
 
-        // Check if a specific rider is being assigned
-        let assignedRider = null;
-        if (riderId) {
-            assignedRider = await Rider.findById(riderId);
-            if (!assignedRider) {
-                return res.status(404).json({ message: "Assigned rider not found" });
-            }
-        }
-
         // Try to find a customer to link, or create a dummy ID
         let customer = null;
         if (mongoose.models.Customer) {
@@ -115,7 +106,7 @@ export const createOrder = async (req, res) => {
             totalAmount: amount || 100,
             items: [{ name: items || 'Package', price: amount || 100, quantity: 1 }],
             status: 'pending',
-            rider: assignedRider ? assignedRider._id : null,
+            rider: null,
             history: [{ status: 'pending', timestamp: new Date(), updatedByModel: 'Admin' }]
         });
 
@@ -135,10 +126,12 @@ export const createOrder = async (req, res) => {
                 type: 'POPUP_NOTIFICATION',
                 notificationTitle: "📦 New Order Request!",
                 notificationBody: `Pickup: ${order.pickupLocation}\nDrop: ${order.dropLocation}\nAmount: ₹${order.totalAmount}`,
+                dbOrderId: order._id,
+                orderCode: order.orderId,
                 orderId: order.orderId,
                 amount: order.totalAmount,
                 items: order.items,
-                assignedTo: assignedRider ? assignedRider._id : null,
+                assignedTo: null,
                 pickupCoordinates: order.pickupCoordinates,
                 dropCoordinates: order.dropCoordinates
             });
@@ -272,3 +265,4 @@ export const getRiderDetails = async (req, res) => {
         res.status(500).json({ message: error.message });
     }
 };
+
