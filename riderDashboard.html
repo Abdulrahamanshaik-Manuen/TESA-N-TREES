@@ -2262,7 +2262,7 @@
             riderSocket.on('new_order', (payload = {}) => {
                 const currentRiderId = String(riderData?.id || riderData?._id || '');
                 const assignedTo = String(payload.assignedTo || '');
-                if (assignedTo && currentRiderId && assignedTo === currentRiderId) {
+                if (!assignedTo || (currentRiderId && assignedTo === currentRiderId)) {
                     handleAssignedOrderNotification(payload);
                 }
             });

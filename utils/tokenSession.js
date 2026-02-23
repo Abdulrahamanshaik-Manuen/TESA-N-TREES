@@ -8,6 +8,26 @@ export const addTokenSession = (entity, token, maxSessions = 10) => {
 
     const tokenHash = hashToken(token);
     entity.authTokens = Array.isArray(entity.authTokens) ? entity.authTokens : [];
+
+    // For single-session flows, replace the existing slot instead of appending.
+    if (Number(maxSessions) === 1) {
+        if (entity.authTokens.length > 0) {
+            entity.authTokens[0].tokenHash = tokenHash;
+            entity.authTokens[0].lastUsedAt = new Date();
+            if (!entity.authTokens[0].createdAt) {
+                entity.authTokens[0].createdAt = new Date();
+            }
+            entity.authTokens = [entity.authTokens[0]];
+        } else {
+            entity.authTokens = [{
+                tokenHash,
+                createdAt: new Date(),
+                lastUsedAt: new Date()
+            }];
+        }
+        return;
+    }
+
     entity.authTokens = entity.authTokens.filter((s) => s.tokenHash !== tokenHash);
     entity.authTokens.push({
         tokenHash,

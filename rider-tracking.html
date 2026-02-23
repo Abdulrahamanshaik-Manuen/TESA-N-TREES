@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rider Tracking</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <style>
+        body {
+            margin: 0;
+            font-family: Segoe UI, system-ui, sans-serif;
+            background: #f3f4f6;
+            color: #111827;
+        }
+
+        .layout {
+            display: grid;
+            grid-template-columns: 340px 1fr;
+            min-height: 100vh;
+        }
+
+        .panel {
+            background: #fff;
+            border-right: 1px solid #d1d5db;
+            padding: 14px;
+        }
+
+        .card {
+            border: 1px solid #e5e7eb;
+            border-radius: 10px;
+            padding: 10px;
+            margin-bottom: 10px;
+        }
+
+        .meta {
+            font-size: 13px;
+            color: #374151;
+            margin: 4px 0;
+        }
+
+        button {
+            width: 100%;
+            margin-top: 8px;
+            padding: 9px;
+            border: none;
+            border-radius: 8px;
+            background: #111827;
+            color: #fff;
+            cursor: pointer;
+        }
+
+        button.secondary {
+            background: #1f2937;
+        }
+
+        button.warn {
+            background: #b45309;
+        }
+
+        #map {
+            width: 100%;
+            height: 100vh;
+        }
+
+        .status {
+            font-weight: 700;
+        }
+
+        .popup-backdrop {
+            position: fixed;
+            inset: 0;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            background: rgba(15, 23, 42, 0.45);
+            z-index: 4000;
+        }
+
+        .popup-backdrop.active {
+            display: flex;
+        }
+
+        .popup-card {
+            width: min(520px, 92vw);
+            background: #fff;
+            border-radius: 12px;
+            border: 1px solid #d1d5db;
+            padding: 14px;
+        }
+
+        .popup-actions {
+            display: flex;
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        .popup-actions button {
+            margin: 0;
+        }
+
+        .popup-actions .reject {
+            background: #991b1b;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="layout">
+        <aside class="panel">
+            <h2 style="margin:0 0 10px;">Rider Tracking</h2>
+            <div class="card">
+                <div class="meta">Order: <strong id="metaOrderId">-</strong></div>
+                <div class="meta">Status: <span class="status" id="metaStatus">idle</span></div>
+                <div class="meta">Pickup: <strong id="metaPickup">-</strong></div>
+                <div class="meta">Drop: <strong id="metaDrop">-</strong></div>
+                <div class="meta">ETA: <strong id="metaEta">-</strong></div>
+                <div class="meta">Distance: <strong id="metaDistance">-</strong></div>
+                <div class="meta">Socket: <strong id="metaSocket">Disconnected</strong></div>
+                <div class="meta" id="metaMessage"></div>
+                <button class="secondary" id="btnStartTracking">Start Live Tracking</button>
+                <button class="warn" id="btnPickedUp">Picked Up</button>
+            </div>
+        </aside>
+        <main>
+            <div id="map"></div>
+        </main>
+    </div>
+
+    <div class="popup-backdrop" id="newOrderPopup">
+        <div class="popup-card">
+            <h3 style="margin:0 0 10px;">New Order Assigned</h3>
+            <div id="popupOrderInfo" style="font-size:14px;color:#334155;"></div>
+            <div class="popup-actions">
+                <button id="popupAcceptBtn">Accept Order</button>
+                <button class="reject" id="popupIgnoreBtn">Ignore</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        const state = {
+            map: null,
+            orderId: '',
+            order: null,
+            routeActive: null,
+            routeDotted: null,
+            restaurantMarker: null,
+            customerMarker: null,
+            riderMarker: null,
+            riderAnimFrame: null,
+            locationInterval: null,
+            queuedOrderPayload: null
+        };
+
+        const socket = io();
+
+        function setMessage(message, isError = false) {
+            const el = document.getElementById('metaMessage');
+            el.textContent = message || '';
+            el.style.color = isError ? '#b91c1c' : '#334155';
+        }
+
+        function setStatus(status) {
+            document.getElementById('metaStatus').textContent = status || '-';
+        }
+
+        function iconWithLabel(label, color) {
+            return L.divIcon({
+                className: '',
+                html: `<div style="display:flex;align-items:center;gap:6px;"><span style="width:14px;height:14px;border-radius:50%;background:${color};border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,0.35);"></span><span style="font-size:11px;font-weight:700;color:#111827;background:rgba(255,255,255,0.95);border:1px solid #d1d5db;border-radius:999px;padding:2px 8px;">${label}</span></div>`,
+                iconSize: [120, 20],
+                iconAnchor: [8, 8]
+            });
+        }
+
+        function initMap() {
+            state.map = L.map('map').setView([16.309174, 80.430949], 14);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors'
+            }).addTo(state.map);
+        }
+
+        async function api(url, options = {}) {
+            const response = await fetch(url, {
+                headers: { 'Content-Type': 'application/json' },
+                ...options
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.message || 'Request failed');
+            return data;
+        }
+
+        function animateRider(nextLatLng) {
+            if (!state.riderMarker) return;
+            const from = state.riderMarker.getLatLng();
+            const to = L.latLng(nextLatLng[0], nextLatLng[1]);
+            const duration = 900;
+            const started = performance.now();
+            if (state.riderAnimFrame) cancelAnimationFrame(state.riderAnimFrame);
+
+            const tick = (now) => {
+                const t = Math.min(1, (now - started) / duration);
+                const lat = from.lat + (to.lat - from.lat) * t;
+                const lng = from.lng + (to.lng - from.lng) * t;
+                state.riderMarker.setLatLng([lat, lng]);
+                if (t < 1) state.riderAnimFrame = requestAnimationFrame(tick);
+            };
+            state.riderAnimFrame = requestAnimationFrame(tick);
+        }
+
+        async function fetchOsrmRoute(from, to) {
+            if (!from || !to) return null;
+            const url = `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
+            const res = await fetch(url);
+            if (!res.ok) return null;
+            const data = await res.json();
+            const route = Array.isArray(data.routes) ? data.routes[0] : null;
+            if (!route?.geometry?.coordinates) return null;
+            return {
+                polyline: route.geometry.coordinates.map(([lng, lat]) => [lat, lng]),
+                distanceMeters: Number(route.distance || 0),
+                etaMinutes: Math.max(1, Math.round(Number(route.duration || 0) / 60))
+            };
+        }
+
+        function clearRoutes() {
+            if (state.routeActive) state.map.removeLayer(state.routeActive);
+            if (state.routeDotted) state.map.removeLayer(state.routeDotted);
+            state.routeActive = null;
+            state.routeDotted = null;
+        }
+
+        function directLine(from, to) {
+            if (!from || !to) return null;
+            if (!Number.isFinite(Number(from.lat)) || !Number.isFinite(Number(from.lng))) return null;
+            if (!Number.isFinite(Number(to.lat)) || !Number.isFinite(Number(to.lng))) return null;
+            const dx = Number(to.lng) - Number(from.lng);
+            const dy = Number(to.lat) - Number(from.lat);
+            const approxMeters = Math.sqrt(dx * dx + dy * dy) * 111320;
+            return {
+                polyline: [
+                    [Number(from.lat), Number(from.lng)],
+                    [Number(to.lat), Number(to.lng)]
+                ],
+                distanceMeters: approxMeters,
+                etaMinutes: Math.max(1, Math.round((approxMeters / 1000) * 3))
+            };
+        }
+
+        async function drawOrder(payload) {
+            const order = payload?.order;
+            if (!order) return;
+            state.order = order;
+            state.orderId = order.orderId;
+            document.getElementById('metaOrderId').textContent = order.orderId;
+            document.getElementById('metaPickup').textContent = order.restaurantAddress || `${order.restaurantLocation.lat.toFixed(6)}, ${order.restaurantLocation.lng.toFixed(6)}`;
+            document.getElementById('metaDrop').textContent = order.customerAddress || `${order.customerLocation.lat.toFixed(6)}, ${order.customerLocation.lng.toFixed(6)}`;
+            setStatus(order.status);
+
+            const restaurant = order.restaurantLocation;
+            const customer = order.customerLocation;
+            const rider = order.riderLocation;
+
+            if (!state.restaurantMarker) {
+                state.restaurantMarker = L.marker([restaurant.lat, restaurant.lng], {
+                    icon: iconWithLabel('Restaurant', '#dc2626')
+                }).addTo(state.map);
+            } else {
+                state.restaurantMarker.setLatLng([restaurant.lat, restaurant.lng]);
+            }
+
+            if (!state.customerMarker) {
+                state.customerMarker = L.marker([customer.lat, customer.lng], {
+                    icon: iconWithLabel('Customer', '#2563eb')
+                }).addTo(state.map);
+            } else {
+                state.customerMarker.setLatLng([customer.lat, customer.lng]);
+            }
+
+            if (rider) {
+                if (!state.riderMarker) {
+                    state.riderMarker = L.marker([rider.lat, rider.lng], {
+                        icon: iconWithLabel('Rider', '#16a34a')
+                    }).addTo(state.map);
+                } else {
+                    animateRider([rider.lat, rider.lng]);
+                }
+            }
+
+            clearRoutes();
+            let activeRoute = payload?.route || null;
+            if (order.status === 'picked_up') {
+                if (!activeRoute) activeRoute = await fetchOsrmRoute(rider, customer);
+                if (!activeRoute) activeRoute = directLine(rider, customer);
+            } else {
+                if (!activeRoute) activeRoute = await fetchOsrmRoute(rider, restaurant);
+                if (!activeRoute) activeRoute = directLine(rider, restaurant);
+                const dottedRoute = await fetchOsrmRoute(restaurant, customer);
+                const dottedFallback = dottedRoute || directLine(restaurant, customer);
+                if (dottedFallback?.polyline?.length > 1) {
+                    state.routeDotted = L.polyline(dottedFallback.polyline, {
+                        color: '#334155',
+                        weight: 4,
+                        opacity: 0.7,
+                        dashArray: '8,10'
+                    }).addTo(state.map);
+                }
+            }
+
+            if (activeRoute?.polyline?.length > 1) {
+                state.routeActive = L.polyline(activeRoute.polyline, {
+                    color: '#f97316',
+                    weight: 5,
+                    opacity: 0.9
+                }).addTo(state.map);
+                document.getElementById('metaEta').textContent = `${activeRoute.etaMinutes} min`;
+                document.getElementById('metaDistance').textContent = `${(activeRoute.distanceMeters / 1000).toFixed(2)} km`;
+            } else {
+                document.getElementById('metaEta').textContent = '-';
+                document.getElementById('metaDistance').textContent = '-';
+            }
+
+            const layers = [state.restaurantMarker, state.customerMarker];
+            if (state.riderMarker) layers.push(state.riderMarker);
+            if (state.routeActive) layers.push(state.routeActive);
+            if (state.routeDotted) layers.push(state.routeDotted);
+            const group = L.featureGroup(layers.filter(Boolean));
+            if (group.getLayers().length) {
+                state.map.fitBounds(group.getBounds(), { padding: [30, 30] });
+            }
+        }
+
+        function getCurrentPosition() {
+            return new Promise((resolve, reject) => {
+                if (!navigator.geolocation) {
+                    reject(new Error('Geolocation not supported'));
+                    return;
+                }
+                navigator.geolocation.getCurrentPosition(
+                    resolve,
+                    reject,
+                    { enableHighAccuracy: true, timeout: 12000, maximumAge: 3000 }
+                );
+            });
+        }
+
+        async function pushRiderLocation(statusOverride = '') {
+            if (!state.orderId) return;
+            const position = await getCurrentPosition();
+            const lat = position.coords.latitude;
+            const lng = position.coords.longitude;
+            const status = statusOverride || state.order?.status || 'accepted';
+
+            socket.emit('tracking_rider_location', {
+                orderId: state.orderId,
+                riderLocation: { lat, lng },
+                status
+            });
+
+            const payload = await api('/update-rider-location', {
+                method: 'POST',
+                body: JSON.stringify({
+                    orderId: state.orderId,
+                    riderLocation: { lat, lng },
+                    status
+                })
+            });
+            await drawOrder(payload);
+        }
+
+        function startLiveTracking() {
+            if (!state.orderId) {
+                setMessage('No active order to track', true);
+                return;
+            }
+            if (state.locationInterval) clearInterval(state.locationInterval);
+            state.locationInterval = setInterval(() => {
+                pushRiderLocation().catch((error) => setMessage(error.message, true));
+            }, 5000);
+            setMessage('Live tracking every 5 seconds started');
+            pushRiderLocation().catch((error) => setMessage(error.message, true));
+        }
+
+        function stopLiveTracking() {
+            if (state.locationInterval) {
+                clearInterval(state.locationInterval);
+                state.locationInterval = null;
+            }
+        }
+
+        async function acceptOrder() {
+            if (!state.queuedOrderPayload?.order?.orderId) return;
+            const orderId = state.queuedOrderPayload.order.orderId;
+            const position = await getCurrentPosition();
+            const lat = position.coords.latitude;
+            const lng = position.coords.longitude;
+
+            const payload = await api('/accept-order', {
+                method: 'POST',
+                body: JSON.stringify({
+                    orderId,
+                    riderLocation: { lat, lng }
+                })
+            });
+            document.getElementById('newOrderPopup').classList.remove('active');
+            state.queuedOrderPayload = null;
+            socket.emit('tracking_join_order', { orderId });
+            await drawOrder(payload);
+            startLiveTracking();
+        }
+
+        async function markPickedUp() {
+            if (!state.orderId) {
+                setMessage('No order selected', true);
+                return;
+            }
+            const payload = await api('/pickup-order', {
+                method: 'POST',
+                body: JSON.stringify({ orderId: state.orderId })
+            });
+            await drawOrder(payload);
+            await pushRiderLocation('picked_up');
+            setMessage('Order marked as picked_up');
+        }
+
+        function handleNewOrder(payload) {
+            if (state.orderId) return;
+            const order = payload?.order;
+            if (!order?.orderId) return;
+            state.queuedOrderPayload = payload;
+            document.getElementById('popupOrderInfo').innerHTML =
+                `Order: <strong>${order.orderId}</strong><br>` +
+                `Restaurant: ${order.restaurantAddress || `${order.restaurantLocation.lat.toFixed(5)}, ${order.restaurantLocation.lng.toFixed(5)}`}<br>` +
+                `Customer: ${order.customerAddress || `${order.customerLocation.lat.toFixed(5)}, ${order.customerLocation.lng.toFixed(5)}`}`;
+            document.getElementById('newOrderPopup').classList.add('active');
+        }
+
+        function wireSocket() {
+            socket.on('connect', () => {
+                document.getElementById('metaSocket').textContent = 'Connected';
+                if (state.orderId) socket.emit('tracking_join_order', { orderId: state.orderId });
+            });
+            socket.on('disconnect', () => {
+                document.getElementById('metaSocket').textContent = 'Disconnected';
+            });
+
+            socket.on('new-order', handleNewOrder);
+            socket.on('new_order', (payload = {}) => {
+                const normalized = payload?.order ? payload : { order: payload, route: null };
+                handleNewOrder(normalized);
+            });
+            socket.on('tracking_order_created', handleNewOrder);
+            socket.on('rider_order_assigned', (payload = {}) => {
+                const normalized = payload?.order ? payload : { order: payload, route: null };
+                handleNewOrder(normalized);
+            });
+            socket.on('tracking_rider_location_updated', (payload) => {
+                if (!state.orderId || payload?.order?.orderId !== state.orderId) return;
+                drawOrder(payload).catch(() => { });
+            });
+            socket.on('tracking_order_updated', (payload) => {
+                if (!state.orderId || payload?.order?.orderId !== state.orderId) return;
+                drawOrder(payload).catch(() => { });
+            });
+            socket.on('tracking_error', (payload = {}) => {
+                setMessage(payload.message || 'Tracking error', true);
+            });
+        }
+
+        document.getElementById('popupAcceptBtn').addEventListener('click', () => {
+            acceptOrder().catch((error) => setMessage(error.message, true));
+        });
+        document.getElementById('popupIgnoreBtn').addEventListener('click', () => {
+            document.getElementById('newOrderPopup').classList.remove('active');
+            state.queuedOrderPayload = null;
+        });
+        document.getElementById('btnStartTracking').addEventListener('click', startLiveTracking);
+        document.getElementById('btnPickedUp').addEventListener('click', () => {
+            markPickedUp().catch((error) => setMessage(error.message, true));
+        });
+        window.addEventListener('beforeunload', stopLiveTracking);
+
+        initMap();
+        wireSocket();
+    </script>
+</body>
+
+</html>

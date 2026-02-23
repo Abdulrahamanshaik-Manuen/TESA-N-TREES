@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Real-Time Tracking</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <style>
+        body {
+            margin: 0;
+            font-family: Segoe UI, system-ui, sans-serif;
+            background: #f3f4f6;
+            color: #111827;
+        }
+
+        .layout {
+            display: grid;
+            grid-template-columns: 340px 1fr;
+            min-height: 100vh;
+        }
+
+        .panel {
+            background: #fff;
+            border-right: 1px solid #d1d5db;
+            padding: 16px;
+            overflow-y: auto;
+        }
+
+        .panel h2 {
+            margin: 0 0 12px;
+            font-size: 20px;
+        }
+
+        .card {
+            border: 1px solid #e5e7eb;
+            border-radius: 10px;
+            padding: 12px;
+            margin-bottom: 12px;
+        }
+
+        .row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+        }
+
+        label {
+            font-size: 12px;
+            color: #4b5563;
+            display: block;
+            margin-bottom: 4px;
+        }
+
+        input,
+        select,
+        button {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #d1d5db;
+            border-radius: 8px;
+            font: inherit;
+        }
+
+        button {
+            cursor: pointer;
+            background: #111827;
+            color: #fff;
+            border: none;
+        }
+
+        button.secondary {
+            background: #1f2937;
+        }
+
+        button.warn {
+            background: #b45309;
+        }
+
+        #map {
+            width: 100%;
+            height: 100vh;
+        }
+
+        .meta {
+            font-size: 13px;
+            line-height: 1.5;
+            color: #374151;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 12px;
+            background: #e5e7eb;
+        }
+
+        .ok {
+            background: #dcfce7;
+            color: #166534;
+        }
+
+        .dot-label {
+            font-size: 11px;
+            font-weight: 700;
+            color: #111827;
+            background: rgba(255, 255, 255, 0.95);
+            border: 1px solid #d1d5db;
+            border-radius: 999px;
+            padding: 2px 8px;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="layout">
+        <aside class="panel">
+            <h2>Live Delivery Tracking</h2>
+
+            <div class="card">
+                <h3 style="margin:0 0 10px;font-size:16px;">Create Order</h3>
+                <div class="meta" style="margin-bottom:8px;">
+                    Restaurant fixed to Teas'n'trees
+                    <div>Lat: <strong>16.309174</strong> Lng: <strong>80.430949</strong></div>
+                </div>
+                <div class="row">
+                    <div>
+                        <label>Customer Lat</label>
+                        <input id="customerLat" type="number" step="any" value="16.305200">
+                    </div>
+                    <div>
+                        <label>Customer Lng</label>
+                        <input id="customerLng" type="number" step="any" value="80.437800">
+                    </div>
+                </div>
+                <div style="margin-top:10px;">
+                    <button id="createOrderBtn">Create Order</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 10px;font-size:16px;">Track Order</h3>
+                <label>Select Order</label>
+                <select id="orderSelect"></select>
+                <div class="row" style="margin-top:10px;">
+                    <button class="secondary" id="refreshOrdersBtn">Refresh</button>
+                    <button class="warn" id="pickupBtn">Mark Picked Up</button>
+                </div>
+                <div style="margin-top:10px;">
+                    <label>Manual Order ID</label>
+                    <input id="manualOrderId" placeholder="TRK-...">
+                </div>
+                <div style="margin-top:8px;">
+                    <button class="secondary" id="trackManualBtn">Track Manual ID</button>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 style="margin:0 0 10px;font-size:16px;">Live Status</h3>
+                <div class="meta">Order: <span id="metaOrderId">-</span></div>
+                <div class="meta">Status: <span id="metaStatus" class="badge">-</span></div>
+                <div class="meta">ETA: <strong id="metaEta">-</strong></div>
+                <div class="meta">Distance: <strong id="metaDistance">-</strong></div>
+                <div class="meta">Socket: <span id="socketState" class="badge">Disconnected</span></div>
+                <div class="meta" id="message" style="margin-top:8px;"></div>
+            </div>
+        </aside>
+
+        <main>
+            <div id="map"></div>
+        </main>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        const RESTAURANT = { lat: 16.309174, lng: 80.430949 };
+        const DEFAULT_ZOOM = 15;
+
+        const state = {
+            currentOrderId: '',
+            currentOrder: null,
+            map: null,
+            routeLine: null,
+            restaurantMarker: null,
+            customerMarker: null,
+            riderMarker: null,
+            riderAnimationFrame: null
+        };
+
+        const socket = io();
+        const messageEl = document.getElementById('message');
+
+        function setMessage(text, isError = false) {
+            messageEl.textContent = text || '';
+            messageEl.style.color = isError ? '#b91c1c' : '#111827';
+        }
+
+        function createLabeledDot(label, color) {
+            return L.divIcon({
+                className: '',
+                html: `<div style="display:flex;align-items:center;gap:6px;"><span style="width:14px;height:14px;border-radius:50%;background:${color};border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,0.4);"></span><span class="dot-label">${label}</span></div>`,
+                iconSize: [120, 20],
+                iconAnchor: [8, 8]
+            });
+        }
+
+        function initMap() {
+            state.map = L.map('map').setView([RESTAURANT.lat, RESTAURANT.lng], DEFAULT_ZOOM);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors'
+            }).addTo(state.map);
+        }
+
+        function clearMapLayers() {
+            if (state.routeLine) state.map.removeLayer(state.routeLine);
+            if (state.restaurantMarker) state.map.removeLayer(state.restaurantMarker);
+            if (state.customerMarker) state.map.removeLayer(state.customerMarker);
+            if (state.riderMarker) state.map.removeLayer(state.riderMarker);
+            state.routeLine = null;
+            state.restaurantMarker = null;
+            state.customerMarker = null;
+            state.riderMarker = null;
+        }
+
+        function animateRiderTo(nextLatLng) {
+            if (!state.riderMarker) return;
+            const start = state.riderMarker.getLatLng();
+            const target = L.latLng(nextLatLng[0], nextLatLng[1]);
+            const durationMs = 900;
+            const startAt = performance.now();
+
+            if (state.riderAnimationFrame) {
+                cancelAnimationFrame(state.riderAnimationFrame);
+            }
+
+            const tick = (now) => {
+                const t = Math.min(1, (now - startAt) / durationMs);
+                const lat = start.lat + (target.lat - start.lat) * t;
+                const lng = start.lng + (target.lng - start.lng) * t;
+                state.riderMarker.setLatLng([lat, lng]);
+                if (t < 1) {
+                    state.riderAnimationFrame = requestAnimationFrame(tick);
+                }
+            };
+            state.riderAnimationFrame = requestAnimationFrame(tick);
+        }
+
+        function drawOrder(payload) {
+            state.currentOrder = payload?.order || null;
+            const route = payload?.route || null;
+            const order = state.currentOrder;
+            if (!order) return;
+
+            document.getElementById('metaOrderId').textContent = order.orderId || '-';
+            const statusEl = document.getElementById('metaStatus');
+            statusEl.textContent = order.status || '-';
+            statusEl.className = 'badge ok';
+
+            const etaText = route?.etaMinutes ? `${route.etaMinutes} min` : '-';
+            const distanceText = route?.distanceMeters
+                ? `${(Number(route.distanceMeters) / 1000).toFixed(2)} km`
+                : '-';
+            document.getElementById('metaEta').textContent = etaText;
+            document.getElementById('metaDistance').textContent = distanceText;
+
+            const layers = [];
+            const restaurant = order.restaurantLocation;
+            const customer = order.customerLocation;
+            const rider = order.riderLocation;
+
+            if (!state.restaurantMarker && restaurant) {
+                state.restaurantMarker = L.marker([restaurant.lat, restaurant.lng], {
+                    icon: createLabeledDot('Restaurant', '#dc2626')
+                }).addTo(state.map);
+            } else if (state.restaurantMarker && restaurant) {
+                state.restaurantMarker.setLatLng([restaurant.lat, restaurant.lng]);
+            }
+            if (state.restaurantMarker) layers.push(state.restaurantMarker);
+
+            if (!state.customerMarker && customer) {
+                state.customerMarker = L.marker([customer.lat, customer.lng], {
+                    icon: createLabeledDot('Customer', '#2563eb')
+                }).addTo(state.map);
+            } else if (state.customerMarker && customer) {
+                state.customerMarker.setLatLng([customer.lat, customer.lng]);
+            }
+            if (state.customerMarker) layers.push(state.customerMarker);
+
+            if (rider) {
+                if (!state.riderMarker) {
+                    state.riderMarker = L.marker([rider.lat, rider.lng], {
+                        icon: createLabeledDot('Rider', '#16a34a')
+                    }).addTo(state.map);
+                } else {
+                    animateRiderTo([rider.lat, rider.lng]);
+                }
+                layers.push(state.riderMarker);
+            }
+
+            if (state.routeLine) {
+                state.map.removeLayer(state.routeLine);
+                state.routeLine = null;
+            }
+            if (Array.isArray(route?.polyline) && route.polyline.length > 1) {
+                state.routeLine = L.polyline(route.polyline, {
+                    color: '#f97316',
+                    weight: 5,
+                    opacity: 0.85
+                }).addTo(state.map);
+                layers.push(state.routeLine);
+            }
+
+            if (layers.length > 0) {
+                const group = L.featureGroup(layers);
+                state.map.fitBounds(group.getBounds(), { padding: [30, 30] });
+            }
+        }
+
+        async function apiJson(url, options = {}) {
+            const response = await fetch(url, {
+                headers: { 'Content-Type': 'application/json' },
+                ...options
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                throw new Error(data.message || 'Request failed');
+            }
+            return data;
+        }
+
+        async function loadOrders() {
+            const data = await apiJson('/api/tracking/orders?limit=100');
+            const select = document.getElementById('orderSelect');
+            select.innerHTML = '';
+            const placeholder = document.createElement('option');
+            placeholder.value = '';
+            placeholder.textContent = data.orders.length ? 'Select an order' : 'No orders yet';
+            select.appendChild(placeholder);
+
+            data.orders.forEach((order) => {
+                const option = document.createElement('option');
+                option.value = order.orderId;
+                option.textContent = `${order.orderId} (${order.status})`;
+                select.appendChild(option);
+            });
+        }
+
+        async function trackOrder(orderId) {
+            if (!orderId) return;
+            state.currentOrderId = orderId;
+            socket.emit('tracking_join_order', { orderId });
+            const data = await apiJson(`/track-order/${encodeURIComponent(orderId)}`);
+            clearMapLayers();
+            drawOrder(data);
+            setMessage(`Tracking ${orderId}`);
+        }
+
+        async function createOrder() {
+            const lat = Number(document.getElementById('customerLat').value);
+            const lng = Number(document.getElementById('customerLng').value);
+            const payload = {
+                restaurantLocation: RESTAURANT,
+                customerLocation: { lat, lng }
+            };
+            const data = await apiJson('/create-order', {
+                method: 'POST',
+                body: JSON.stringify(payload)
+            });
+            await loadOrders();
+            await trackOrder(data.order.orderId);
+            setMessage(`Order ${data.order.orderId} created`);
+        }
+
+        async function markPickedUp() {
+            if (!state.currentOrderId) {
+                setMessage('Select an order first', true);
+                return;
+            }
+            const data = await apiJson('/pickup-order', {
+                method: 'POST',
+                body: JSON.stringify({ orderId: state.currentOrderId })
+            });
+            drawOrder(data);
+            setMessage(`Order ${state.currentOrderId} marked as picked_up`);
+        }
+
+        function wireUi() {
+            document.getElementById('createOrderBtn').addEventListener('click', () => {
+                createOrder().catch((e) => setMessage(e.message, true));
+            });
+            document.getElementById('refreshOrdersBtn').addEventListener('click', () => {
+                loadOrders().catch((e) => setMessage(e.message, true));
+            });
+            document.getElementById('pickupBtn').addEventListener('click', () => {
+                markPickedUp().catch((e) => setMessage(e.message, true));
+            });
+            document.getElementById('trackManualBtn').addEventListener('click', () => {
+                const orderId = document.getElementById('manualOrderId').value.trim();
+                trackOrder(orderId).catch((e) => setMessage(e.message, true));
+            });
+            document.getElementById('orderSelect').addEventListener('change', (e) => {
+                const orderId = e.target.value;
+                if (!orderId) return;
+                trackOrder(orderId).catch((err) => setMessage(err.message, true));
+            });
+        }
+
+        function wireSocket() {
+            const socketState = document.getElementById('socketState');
+            socket.on('connect', () => {
+                socketState.textContent = 'Connected';
+                socketState.className = 'badge ok';
+                socket.emit('tracking_admin_join');
+                if (state.currentOrderId) {
+                    socket.emit('tracking_join_order', { orderId: state.currentOrderId });
+                }
+            });
+            socket.on('disconnect', () => {
+                socketState.textContent = 'Disconnected';
+                socketState.className = 'badge';
+            });
+
+            const onTrackingEvent = (payload) => {
+                const eventOrderId = payload?.order?.orderId;
+                if (!eventOrderId) return;
+                if (state.currentOrderId && eventOrderId !== state.currentOrderId) return;
+                drawOrder(payload);
+            };
+
+            socket.on('tracking_order_created', onTrackingEvent);
+            socket.on('tracking_order_updated', onTrackingEvent);
+            socket.on('tracking_rider_location_updated', onTrackingEvent);
+            socket.on('tracking_error', (payload = {}) => {
+                setMessage(payload.message || 'Tracking error', true);
+            });
+        }
+
+        initMap();
+        wireUi();
+        wireSocket();
+        loadOrders().catch((e) => setMessage(e.message, true));
+    </script>
+</body>
+
+</html>

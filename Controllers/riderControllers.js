@@ -165,7 +165,7 @@ export const registerRider = async (req, res) => {
             expiresIn: jwtConfig.expiresIn,
             algorithm: jwtConfig.algorithm
         });
-        addTokenSession(rider, token);
+        addTokenSession(rider, token, 1);
         await rider.save();
 
         res.status(201).json({
@@ -242,7 +242,7 @@ export const loginRider = async (req, res) => {
             expiresIn: jwtConfig.expiresIn,
             algorithm: jwtConfig.algorithm
         });
-        addTokenSession(rider, token);
+        addTokenSession(rider, token, 1);
         await rider.save();
 
         res.json({

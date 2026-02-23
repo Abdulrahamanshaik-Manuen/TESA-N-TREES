@@ -154,6 +154,7 @@ export const createOrder = async (req, res) => {
             if (assignedRiderId) {
                 req.io.to(`rider:${String(assignedRiderId)}`).emit('rider_order_assigned', socketPayload);
             }
+            req.io.emit('new_order', socketPayload);
         } else {
             console.error('❌ req.io is not defined in createOrder controller');
         }

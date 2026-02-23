@@ -42,6 +42,49 @@
         <div id="adminMapContainer" style="height: 460px; width: 100%; margin-top: 10px; border: 1px solid #ddd; border-radius: 8px;"></div>
         <hr>
         <div id="ridersList"></div>
+
+        <hr>
+        <div id="adminTrackingPanel" style="margin-top: 12px; border: 1px solid #ddd; border-radius: 8px; background: #f8fafc; padding: 12px;">
+            <h3 style="margin: 0 0 8px;">Live Delivery Tracking</h3>
+            <div style="font-size: 13px; color: #475569; margin-bottom: 8px;">
+                Restaurant fixed to Teas n Trees (16.309174, 80.430949)
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap: wrap; align-items: end; margin-bottom: 8px;">
+                <div>
+                    <label for="trackingCustomerLat" style="font-size: 12px;">Customer Lat</label><br>
+                    <input id="trackingCustomerLat" type="number" step="any" value="16.3052" style="padding:6px; width:150px;">
+                </div>
+                <div>
+                    <label for="trackingCustomerLng" style="font-size: 12px;">Customer Lng</label><br>
+                    <input id="trackingCustomerLng" type="number" step="any" value="80.4378" style="padding:6px; width:150px;">
+                </div>
+                <button id="trackingCreateOrderBtn" style="padding:7px 12px; cursor:pointer;">Create Tracking Order</button>
+                <button id="trackingRefreshOrdersBtn" style="padding:7px 12px; cursor:pointer;">Refresh Orders</button>
+            </div>
+
+            <div style="display:flex; gap:8px; flex-wrap: wrap; align-items: end; margin-bottom: 8px;">
+                <div>
+                    <label for="trackingOrderSelect" style="font-size: 12px;">Tracking Orders</label><br>
+                    <select id="trackingOrderSelect" style="padding:6px; width:260px;"></select>
+                </div>
+                <div>
+                    <label for="trackingManualOrderId" style="font-size: 12px;">Manual Order Id</label><br>
+                    <input id="trackingManualOrderId" placeholder="TRK-..." style="padding:6px; width:180px;">
+                </div>
+                <button id="trackingTrackManualBtn" style="padding:7px 12px; cursor:pointer;">Track Id</button>
+                <button id="trackingPickupBtn" style="padding:7px 12px; cursor:pointer;">Mark Picked Up</button>
+            </div>
+
+            <div style="display:flex; gap: 14px; flex-wrap: wrap; font-size: 13px; margin-bottom: 8px;">
+                <div>Order: <strong id="trackingMetaOrderId">-</strong></div>
+                <div>Status: <strong id="trackingMetaStatus">-</strong></div>
+                <div>ETA: <strong id="trackingMetaEta">-</strong></div>
+                <div>Distance: <strong id="trackingMetaDistance">-</strong></div>
+                <div>Socket: <strong id="trackingSocketState">Disconnected</strong></div>
+            </div>
+            <div id="trackingStatusMessage" style="font-size:13px; margin-bottom: 8px; color:#334155;"></div>
+            <div id="trackingMapContainer" style="height: 460px; width: 100%; border: 1px solid #ddd; border-radius: 8px;"></div>
+        </div>
     </div>
 
     <script src="/socket.io/socket.io.js"></script>
@@ -91,6 +134,7 @@
 
         socket.on('connect', () => {
             socket.emit('register_admin');
+            socket.emit('tracking_admin_join');
             addOrderEvent('Connected to live order channel');
         });
 
@@ -192,6 +236,7 @@
         loadPendingRiders();
         initAdminMap();
         loadAllRidersMapData();
+        initTrackingAdminPanel();
 
         async function loadPendingRiders() {
             try {
@@ -528,6 +573,271 @@
             } else {
                 document.getElementById('adminMessage').innerHTML = `<div style="color: red; margin-top: 10px;">Failed to place order</div>`;
             }
+        }
+
+        const TRACKING_RESTAURANT_LOCATION = { lat: 16.309174, lng: 80.430949 };
+        const trackingState = {
+            map: null,
+            routeLayer: null,
+            restaurantMarker: null,
+            customerMarker: null,
+            riderMarker: null,
+            riderAnimFrame: null,
+            currentOrderId: ''
+        };
+
+        function setTrackingMessage(message, isError = false) {
+            const el = document.getElementById('trackingStatusMessage');
+            if (!el) return;
+            el.textContent = message || '';
+            el.style.color = isError ? '#b91c1c' : '#334155';
+        }
+
+        function trackingLabelIcon(label, color) {
+            return L.divIcon({
+                className: '',
+                html: `<div style="display:flex;align-items:center;gap:6px;"><span style="width:14px;height:14px;border-radius:50%;background:${color};border:2px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,0.35);"></span><span style="font-size:11px;font-weight:700;color:#111827;background:rgba(255,255,255,0.95);border:1px solid #d1d5db;border-radius:999px;padding:2px 8px;">${label}</span></div>`,
+                iconSize: [130, 20],
+                iconAnchor: [8, 8]
+            });
+        }
+
+        function trackingSetMeta(order, route) {
+            document.getElementById('trackingMetaOrderId').textContent = order?.orderId || '-';
+            document.getElementById('trackingMetaStatus').textContent = order?.status || '-';
+            document.getElementById('trackingMetaEta').textContent = route?.etaMinutes ? `${route.etaMinutes} min` : '-';
+            document.getElementById('trackingMetaDistance').textContent = route?.distanceMeters
+                ? `${(Number(route.distanceMeters) / 1000).toFixed(2)} km`
+                : '-';
+        }
+
+        function trackingAnimateRider(nextLatLng) {
+            if (!trackingState.riderMarker) return;
+            const from = trackingState.riderMarker.getLatLng();
+            const to = L.latLng(nextLatLng[0], nextLatLng[1]);
+            const start = performance.now();
+            const duration = 900;
+
+            if (trackingState.riderAnimFrame) {
+                cancelAnimationFrame(trackingState.riderAnimFrame);
+            }
+
+            const tick = (ts) => {
+                const t = Math.min(1, (ts - start) / duration);
+                const lat = from.lat + (to.lat - from.lat) * t;
+                const lng = from.lng + (to.lng - from.lng) * t;
+                trackingState.riderMarker.setLatLng([lat, lng]);
+                if (t < 1) {
+                    trackingState.riderAnimFrame = requestAnimationFrame(tick);
+                }
+            };
+            trackingState.riderAnimFrame = requestAnimationFrame(tick);
+        }
+
+        function trackingClearLayers() {
+            if (!trackingState.map) return;
+            if (trackingState.routeLayer) trackingState.map.removeLayer(trackingState.routeLayer);
+            if (trackingState.restaurantMarker) trackingState.map.removeLayer(trackingState.restaurantMarker);
+            if (trackingState.customerMarker) trackingState.map.removeLayer(trackingState.customerMarker);
+            if (trackingState.riderMarker) trackingState.map.removeLayer(trackingState.riderMarker);
+            trackingState.routeLayer = null;
+            trackingState.restaurantMarker = null;
+            trackingState.customerMarker = null;
+            trackingState.riderMarker = null;
+        }
+
+        function trackingDraw(payload) {
+            if (!trackingState.map) return;
+            const order = payload?.order;
+            const route = payload?.route;
+            if (!order) return;
+
+            trackingSetMeta(order, route);
+
+            const layers = [];
+            const restaurant = order.restaurantLocation;
+            const customer = order.customerLocation;
+            const rider = order.riderLocation;
+
+            if (!trackingState.restaurantMarker && restaurant) {
+                trackingState.restaurantMarker = L.marker([restaurant.lat, restaurant.lng], {
+                    icon: trackingLabelIcon('Restaurant', '#dc2626')
+                }).addTo(trackingState.map);
+            } else if (trackingState.restaurantMarker && restaurant) {
+                trackingState.restaurantMarker.setLatLng([restaurant.lat, restaurant.lng]);
+            }
+            if (trackingState.restaurantMarker) layers.push(trackingState.restaurantMarker);
+
+            if (!trackingState.customerMarker && customer) {
+                trackingState.customerMarker = L.marker([customer.lat, customer.lng], {
+                    icon: trackingLabelIcon('Customer', '#2563eb')
+                }).addTo(trackingState.map);
+            } else if (trackingState.customerMarker && customer) {
+                trackingState.customerMarker.setLatLng([customer.lat, customer.lng]);
+            }
+            if (trackingState.customerMarker) layers.push(trackingState.customerMarker);
+
+            if (rider) {
+                if (!trackingState.riderMarker) {
+                    trackingState.riderMarker = L.marker([rider.lat, rider.lng], {
+                        icon: trackingLabelIcon('Rider', '#16a34a')
+                    }).addTo(trackingState.map);
+                } else {
+                    trackingAnimateRider([rider.lat, rider.lng]);
+                }
+                layers.push(trackingState.riderMarker);
+            }
+
+            if (trackingState.routeLayer) {
+                trackingState.map.removeLayer(trackingState.routeLayer);
+                trackingState.routeLayer = null;
+            }
+            if (Array.isArray(route?.polyline) && route.polyline.length > 1) {
+                trackingState.routeLayer = L.polyline(route.polyline, {
+                    color: '#f97316',
+                    weight: 5,
+                    opacity: 0.85
+                }).addTo(trackingState.map);
+                layers.push(trackingState.routeLayer);
+            }
+
+            if (layers.length > 0) {
+                const group = L.featureGroup(layers);
+                trackingState.map.fitBounds(group.getBounds(), { padding: [30, 30] });
+            }
+        }
+
+        async function trackingApi(url, options = {}) {
+            const response = await fetch(url, {
+                headers: { 'Content-Type': 'application/json' },
+                ...options
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                throw new Error(data.message || 'Request failed');
+            }
+            return data;
+        }
+
+        async function trackingLoadOrders() {
+            const data = await trackingApi('/api/tracking/orders?limit=100');
+            const select = document.getElementById('trackingOrderSelect');
+            if (!select) return;
+            select.innerHTML = '';
+
+            const placeholder = document.createElement('option');
+            placeholder.value = '';
+            placeholder.textContent = data.orders?.length ? 'Select tracking order' : 'No tracking orders';
+            select.appendChild(placeholder);
+
+            (data.orders || []).forEach((order) => {
+                const option = document.createElement('option');
+                option.value = order.orderId;
+                option.textContent = `${order.orderId} (${order.status})`;
+                select.appendChild(option);
+            });
+        }
+
+        async function trackingTrackOrder(orderId) {
+            if (!orderId) return;
+            trackingState.currentOrderId = orderId;
+            socket.emit('tracking_join_order', { orderId });
+            const data = await trackingApi(`/track-order/${encodeURIComponent(orderId)}`);
+            trackingClearLayers();
+            trackingDraw(data);
+            setTrackingMessage(`Tracking ${orderId}`);
+        }
+
+        async function trackingCreateOrder() {
+            const lat = Number(document.getElementById('trackingCustomerLat').value);
+            const lng = Number(document.getElementById('trackingCustomerLng').value);
+            const payload = {
+                restaurantLocation: TRACKING_RESTAURANT_LOCATION,
+                customerLocation: { lat, lng }
+            };
+            const data = await trackingApi('/create-order', {
+                method: 'POST',
+                body: JSON.stringify(payload)
+            });
+            await trackingLoadOrders();
+            await trackingTrackOrder(data.order.orderId);
+            setTrackingMessage(`Created ${data.order.orderId}`);
+        }
+
+        async function trackingMarkPickedUp() {
+            if (!trackingState.currentOrderId) {
+                setTrackingMessage('Select an order first', true);
+                return;
+            }
+            const data = await trackingApi('/pickup-order', {
+                method: 'POST',
+                body: JSON.stringify({ orderId: trackingState.currentOrderId })
+            });
+            trackingDraw(data);
+            setTrackingMessage(`Marked ${trackingState.currentOrderId} as picked_up`);
+        }
+
+        function initTrackingAdminPanel() {
+            const container = document.getElementById('trackingMapContainer');
+            if (!container || typeof L === 'undefined') return;
+
+            trackingState.map = L.map('trackingMapContainer').setView(
+                [TRACKING_RESTAURANT_LOCATION.lat, TRACKING_RESTAURANT_LOCATION.lng],
+                15
+            );
+
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors'
+            }).addTo(trackingState.map);
+
+            setTimeout(() => trackingState.map && trackingState.map.invalidateSize(), 100);
+
+            const socketStateEl = document.getElementById('trackingSocketState');
+            socket.on('connect', () => {
+                if (socketStateEl) socketStateEl.textContent = 'Connected';
+                socket.emit('tracking_admin_join');
+                if (trackingState.currentOrderId) {
+                    socket.emit('tracking_join_order', { orderId: trackingState.currentOrderId });
+                }
+            });
+            socket.on('disconnect', () => {
+                if (socketStateEl) socketStateEl.textContent = 'Disconnected';
+            });
+
+            const handleTrackingSocketPayload = (payload) => {
+                const payloadOrderId = payload?.order?.orderId;
+                if (!payloadOrderId) return;
+                if (trackingState.currentOrderId && payloadOrderId !== trackingState.currentOrderId) return;
+                trackingDraw(payload);
+            };
+
+            socket.on('tracking_order_created', handleTrackingSocketPayload);
+            socket.on('tracking_order_updated', handleTrackingSocketPayload);
+            socket.on('tracking_rider_location_updated', handleTrackingSocketPayload);
+            socket.on('tracking_error', (payload = {}) => {
+                setTrackingMessage(payload.message || 'Tracking error', true);
+            });
+
+            document.getElementById('trackingCreateOrderBtn')?.addEventListener('click', () => {
+                trackingCreateOrder().catch((error) => setTrackingMessage(error.message, true));
+            });
+            document.getElementById('trackingRefreshOrdersBtn')?.addEventListener('click', () => {
+                trackingLoadOrders().catch((error) => setTrackingMessage(error.message, true));
+            });
+            document.getElementById('trackingPickupBtn')?.addEventListener('click', () => {
+                trackingMarkPickedUp().catch((error) => setTrackingMessage(error.message, true));
+            });
+            document.getElementById('trackingTrackManualBtn')?.addEventListener('click', () => {
+                const orderId = document.getElementById('trackingManualOrderId').value.trim();
+                trackingTrackOrder(orderId).catch((error) => setTrackingMessage(error.message, true));
+            });
+            document.getElementById('trackingOrderSelect')?.addEventListener('change', (event) => {
+                const orderId = event.target.value;
+                if (!orderId) return;
+                trackingTrackOrder(orderId).catch((error) => setTrackingMessage(error.message, true));
+            });
+
+            trackingLoadOrders().catch((error) => setTrackingMessage(error.message, true));
         }
     </script>
 </body>

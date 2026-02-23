@@ -12,6 +12,14 @@ import riderRoutes from '../Routes/riderRoutes.js';
 import adminRoutes from '../Routes/adminRoutes.js';
 import authRoutes from '../Routes/authRoutes.js';
 import { createOrder } from '../Controllers/adminControllers.js';
+import trackingRoutes from '../Routes/trackingRoutes.js';
+import {
+    createTrackingOrder,
+    acceptOrder,
+    updateRiderLocation,
+    pickupOrder,
+    trackOrder
+} from '../Controllers/trackingControllers.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -142,6 +150,38 @@ io.on('connection', (socket) => {
         });
     });
 
+    socket.on('tracking_admin_join', () => {
+        socket.join('tracking_admins');
+    });
+
+    socket.on('tracking_join_order', (payload = {}) => {
+        const orderId = String(payload.orderId || '').trim();
+        if (!orderId) return;
+        socket.join(`tracking_order:${orderId}`);
+    });
+
+    socket.on('tracking_rider_location', async (payload = {}) => {
+        try {
+            const requestLike = { body: payload, io };
+            const responseLike = {
+                statusCode: 200,
+                status(code) {
+                    this.statusCode = code;
+                    return this;
+                },
+                json(result) {
+                    if (this.statusCode >= 400) {
+                        socket.emit('tracking_error', result);
+                    }
+                    return result;
+                }
+            };
+            await updateRiderLocation(requestLike, responseLike);
+        } catch (error) {
+            socket.emit('tracking_error', { success: false, message: error.message });
+        }
+    });
+
     // Listen for disconnection
     socket.on('disconnect', () => {
         if (adminSockets.has(socket.id)) {
@@ -222,11 +262,39 @@ app.get('/adminDashboard', (req, res) => {
     }
 });
 
+app.get('/admin-tracking', (req, res) => {
+    const trackingPath = path.resolve(__dirname, '../admin-tracking.html');
+    if (fs.existsSync(trackingPath)) {
+        res.type('text/html; charset=utf-8');
+        res.sendFile(trackingPath);
+    } else {
+        res.status(404).type('text/plain; charset=utf-8').send('Admin tracking page not found');
+    }
+});
+
+app.get('/rider-tracking', (req, res) => {
+    const riderTrackingPath = path.resolve(__dirname, '../rider-tracking.html');
+    if (fs.existsSync(riderTrackingPath)) {
+        res.type('text/html; charset=utf-8');
+        res.sendFile(riderTrackingPath);
+    } else {
+        res.status(404).type('text/plain; charset=utf-8').send('Rider tracking page not found');
+    }
+});
+
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/rider', riderRoutes);
 app.post('/api/admin/create-order', createOrder);
 app.use('/api/admin', adminRoutes);
+app.use('/api/tracking', trackingRoutes);
+
+// Required tracking endpoints
+app.post('/create-order', createTrackingOrder);
+app.post('/accept-order', acceptOrder);
+app.post('/update-rider-location', updateRiderLocation);
+app.post('/pickup-order', pickupOrder);
+app.get('/track-order/:orderId', trackOrder);
 
 // Function to start the server
 const startServer = async () => {
