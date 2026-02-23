@@ -71,21 +71,17 @@ export const createOrder = async (req, res) => {
         // 1. Forward Geocoding: Address -> Coordinates
         if (!pCoords && pAddress) {
             pCoords = await getCoordinates(pAddress);
-            console.log(`📍 Generated Pickup Coords:`, pCoords);
         }
         if (!dCoords && dAddress) {
             dCoords = await getCoordinates(dAddress);
-            console.log(`📍 Generated Drop Coords:`, dCoords);
         }
 
         // 2. Reverse Geocoding: Coordinates -> Address
         if (!pAddress && pCoords && pCoords.latitude && pCoords.longitude) {
             pAddress = await getAddress(pCoords.latitude, pCoords.longitude);
-            console.log(`📍 Generated Pickup Address:`, pAddress);
         }
         if (!dAddress && dCoords && dCoords.latitude && dCoords.longitude) {
             dAddress = await getAddress(dCoords.latitude, dCoords.longitude);
-            console.log(`📍 Generated Drop Address:`, dAddress);
         }
 
         // Try to find a customer to link, or create a dummy ID
@@ -94,6 +90,26 @@ export const createOrder = async (req, res) => {
             customer = await mongoose.model('Customer').findOne();
         } else if (mongoose.models.User) {
             customer = await mongoose.model('User').findOne();
+        }
+
+        // Assign order to one eligible online rider so it is not visible to all riders.
+        const activeStatuses = ['accepted', 'picked_up', 'on_the_way'];
+        const candidateRiders = await Rider.find({
+            verificationStatus: 'approved',
+            isOnline: true
+        }).select('_id name').sort({ updatedAt: -1 });
+
+        let assignedRiderId = null;
+        if (candidateRiders.length > 0) {
+            const candidateIds = candidateRiders.map((r) => r._id);
+            const busyRiderIds = await Order.find({
+                rider: { $in: candidateIds },
+                status: { $in: activeStatuses }
+            }).distinct('rider');
+
+            const busySet = new Set(busyRiderIds.map((id) => String(id)));
+            const availableRider = candidateRiders.find((r) => !busySet.has(String(r._id)));
+            if (availableRider) assignedRiderId = availableRider._id;
         }
 
         const order = await Order.create({
@@ -106,7 +122,8 @@ export const createOrder = async (req, res) => {
             totalAmount: amount || 100,
             items: [{ name: items || 'Package', price: amount || 100, quantity: 1 }],
             status: 'pending',
-            rider: null,
+            orderState: assignedRiderId ? 'ASSIGNED' : 'PENDING',
+            rider: assignedRiderId,
             history: [{ status: 'pending', timestamp: new Date(), updatedByModel: 'Admin' }]
         });
 
@@ -118,10 +135,9 @@ export const createOrder = async (req, res) => {
         const orderPayload = populatedOrder ? populatedOrder.toObject() : order.toObject();
 
         if (req.io) {
-            console.log(`📡 Emitting new_order event for Order #${order.orderId}`);
 
             // Emit with explicit notification details to ensure rider receives critical info
-            req.io.emit('new_order', {
+            const socketPayload = {
                 ...orderPayload,
                 type: 'POPUP_NOTIFICATION',
                 notificationTitle: "📦 New Order Request!",
@@ -131,10 +147,13 @@ export const createOrder = async (req, res) => {
                 orderId: order.orderId,
                 amount: order.totalAmount,
                 items: order.items,
-                assignedTo: null,
+                assignedTo: assignedRiderId ? String(assignedRiderId) : null,
                 pickupCoordinates: order.pickupCoordinates,
                 dropCoordinates: order.dropCoordinates
-            });
+            };
+            if (assignedRiderId) {
+                req.io.to(`rider:${String(assignedRiderId)}`).emit('rider_order_assigned', socketPayload);
+            }
         } else {
             console.error('❌ req.io is not defined in createOrder controller');
         }
@@ -210,9 +229,41 @@ export const verifyRider = async (req, res) => {
  */
 export const getAllRiders = async (req, res) => {
     try {
-        const riders = await Rider.find({})
+        const {
+            minLat,
+            maxLat,
+            minLng,
+            maxLng,
+            onlineOnly,
+            limit
+        } = req.query;
+
+        const filters = {};
+        if (String(onlineOnly).toLowerCase() === 'true') {
+            filters.isOnline = true;
+        }
+
+        const hasBounds = [minLat, maxLat, minLng, maxLng].every((v) => Number.isFinite(Number(v)));
+        if (hasBounds) {
+            const minLatNum = Number(minLat);
+            const maxLatNum = Number(maxLat);
+            const minLngNum = Number(minLng);
+            const maxLngNum = Number(maxLng);
+            filters.currentLocation = {
+                $geoWithin: {
+                    $box: [
+                        [minLngNum, minLatNum],
+                        [maxLngNum, maxLatNum]
+                    ]
+                }
+            };
+        }
+
+        const parsedLimit = Math.max(1, Math.min(5000, Number(limit) || 1000));
+        const riders = await Rider.find(filters)
             .select('-password -documents')
-            .sort({ createdAt: -1 });
+            .sort({ updatedAt: -1 })
+            .limit(parsedLimit);
 
         // Transform to include friendly coordinates for the map tracker
         const ridersWithCoords = riders.map(r => {

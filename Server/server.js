@@ -2,10 +2,12 @@
 import cors from 'cors';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
+import jwt from 'jsonwebtoken';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import connectDB from '../config/db.js';
+import jwtConfig from '../config/jwt.js';
 import riderRoutes from '../Routes/riderRoutes.js';
 import adminRoutes from '../Routes/adminRoutes.js';
 import authRoutes from '../Routes/authRoutes.js';
@@ -17,12 +19,26 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const httpServer = createServer(app);
 const riderSocketMap = new Map();
+const adminSockets = new Set();
+
+const getOnlineRiderIds = () => Array.from(riderSocketMap.keys());
+
+const emitOnlineRidersUpdate = () => {
+    const payload = {
+        onlineRiderIds: getOnlineRiderIds(),
+        onlineRidersCount: riderSocketMap.size,
+        updatedAt: new Date().toISOString()
+    };
+
+    io.to('admins').emit('online_riders_update', payload);
+};
 
 const addRiderSocket = (riderId, socketId) => {
     if (!riderSocketMap.has(riderId)) {
         riderSocketMap.set(riderId, new Set());
     }
     riderSocketMap.get(riderId).add(socketId);
+    emitOnlineRidersUpdate();
 };
 
 const removeRiderSocket = (riderId, socketId) => {
@@ -32,6 +48,7 @@ const removeRiderSocket = (riderId, socketId) => {
     if (sockets.size === 0) {
         riderSocketMap.delete(riderId);
     }
+    emitOnlineRidersUpdate();
 };
 
 const emitToRider = (riderId, eventName, payload) => {
@@ -39,6 +56,22 @@ const emitToRider = (riderId, eventName, payload) => {
     if (!sockets || sockets.size === 0) return false;
     sockets.forEach((socketId) => io.to(socketId).emit(eventName, payload));
     return true;
+};
+
+const getSocketRiderIdFromToken = (socket) => {
+    const rawToken = String(socket.handshake?.auth?.token || '').trim();
+    if (!rawToken) return null;
+
+    try {
+        const decoded = jwt.verify(rawToken, jwtConfig.secret);
+        const payload = typeof decoded === 'string' ? {} : decoded;
+        const riderId = String(payload?.id || '').trim();
+        if (!riderId) return null;
+        if (payload?.role && payload.role !== 'rider') return null;
+        return riderId;
+    } catch (error) {
+        return null;
+    }
 };
 // Initialize Socket.IO for real-time communication
 const io = new Server(httpServer, {
@@ -52,9 +85,48 @@ const io = new Server(httpServer, {
 // Socket.IO Connection Handler
 io.on('connection', (socket) => {
 
+    socket.on('register_admin', () => {
+        adminSockets.add(socket.id);
+        socket.join('admins');
+        socket.data.adminRegionRooms = new Set();
+        emitOnlineRidersUpdate();
+    });
+
+    socket.on('admin_subscribe_regions', (payload = {}) => {
+        if (!adminSockets.has(socket.id)) return;
+        const requested = Array.isArray(payload.regions) ? payload.regions : [];
+        const nextRooms = new Set(
+            requested
+                .map((r) => String(r || '').trim())
+                .filter((r) => r.length > 0)
+                .slice(0, 500)
+                .map((r) => `admins_region:${r}`)
+        );
+
+        const prevRooms = socket.data.adminRegionRooms || new Set();
+        prevRooms.forEach((room) => {
+            if (!nextRooms.has(room)) socket.leave(room);
+        });
+        nextRooms.forEach((room) => {
+            if (!prevRooms.has(room)) socket.join(room);
+        });
+        socket.data.adminRegionRooms = nextRooms;
+    });
+
     socket.on('register_rider', (payload = {}) => {
-        const riderId = String(payload.riderId || '').trim();
+        const riderIdFromToken = getSocketRiderIdFromToken(socket);
+        const payloadRiderId = String(payload.riderId || '').trim();
+
+        // Prefer token identity; only allow payload fallback for older clients.
+        const riderId = riderIdFromToken || payloadRiderId;
         if (!riderId) return;
+        if (riderIdFromToken && payloadRiderId && riderIdFromToken !== payloadRiderId) return;
+
+        // Prevent stale duplicate mapping if this socket was previously linked to another rider id.
+        if (socket.data?.riderId && socket.data.riderId !== riderId) {
+            removeRiderSocket(socket.data.riderId, socket.id);
+        }
+
         socket.data.riderId = riderId;
         addRiderSocket(riderId, socket.id);
         socket.join(`rider:${riderId}`);
@@ -72,6 +144,9 @@ io.on('connection', (socket) => {
 
     // Listen for disconnection
     socket.on('disconnect', () => {
+        if (adminSockets.has(socket.id)) {
+            adminSockets.delete(socket.id);
+        }
         if (socket.data?.riderId) {
             removeRiderSocket(socket.data.riderId, socket.id);
         }
@@ -179,5 +254,4 @@ const startServer = async () => {
 };
 
 startServer();
-
 

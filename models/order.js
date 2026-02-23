@@ -12,6 +12,19 @@ const orderSchema = new mongoose.Schema({
     }],
     totalAmount: { type: Number, required: true },
     status: { type: String, enum: ["pending", "accepted", "picked_up", "on_the_way", "delivered", "cancelled"], default: "pending" },
+    orderState: {
+        type: String,
+        enum: [
+            "PENDING",
+            "ASSIGNED",
+            "PICKUP_IN_PROGRESS",
+            "PICKED_UP",
+            "DELIVERY_IN_PROGRESS",
+            "DELIVERED",
+            "CANCELLED"
+        ],
+        default: "PENDING"
+    },
     pickupLocation: { type: String, required: true },
     dropLocation: { type: String, required: true },
     pickupCoordinates: {
@@ -26,7 +39,6 @@ const orderSchema = new mongoose.Schema({
     pickedUpAt: { type: Date },
     onTheWayAt: { type: Date },
     deliveredAt: { type: Date },
-    deliveryOTP: { type: String },
     history: [{
         status: String,
         timestamp: Date,

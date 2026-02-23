@@ -19,14 +19,12 @@ const geocoder = NodeGeocoder(options);
  */
 export const getCoordinates = async (address) => {
     try {
-        console.log(`🔍 Geocoding Address: "${address}"`);
         let res = await geocoder.geocode(address);
 
         // Fallback 1: Remove house numbers (e.g., "6/13 Brodipeta" -> "Brodipeta")
         if (!res || res.length === 0) {
             const cleanAddress = address.replace(/^[0-9\/\-]+\s+/, '');
             if (cleanAddress && cleanAddress !== address) {
-                console.log(`⚠️ Exact match failed. Retrying with: "${cleanAddress}"`);
                 res = await geocoder.geocode(cleanAddress);
             }
         }
@@ -36,7 +34,6 @@ export const getCoordinates = async (address) => {
             const parts = address.split(',');
             if (parts.length > 1) {
                 const broaderAddress = parts[parts.length - 1].trim(); // Try just the city
-                console.log(`⚠️ Retrying with broader address: "${broaderAddress}"`);
                 res = await geocoder.geocode(broaderAddress);
             }
         }
@@ -47,7 +44,6 @@ export const getCoordinates = async (address) => {
             if (parts.length > 1) {
                 const lastWord = parts[parts.length - 1];
                 if (lastWord.length > 3 && isNaN(lastWord)) {
-                    console.log(`⚠️ Retrying with last word (City?): "${lastWord}"`);
                     res = await geocoder.geocode(lastWord);
                 }
             }
@@ -59,7 +55,6 @@ export const getCoordinates = async (address) => {
                 longitude: res[0].longitude
             };
         } else {
-            console.log("No results found for the given address.");
             return null;
         }
 
@@ -77,7 +72,6 @@ export const getCoordinates = async (address) => {
  */
 export const getAddress = async (latitude, longitude) => {
     try {
-        console.log(`🔍 Reverse Geocoding: ${latitude}, ${longitude}`);
         const res = await geocoder.reverse({ lat: Number(latitude), lon: Number(longitude) });
 
         if (res && res.length > 0) {
@@ -114,7 +108,7 @@ export const getRoadRoute = async (startPoint, endPoint) => {
 
     const start = `${startLng},${startLat}`;
     const end = `${endLng},${endLat}`;
-    const url = `https://router.project-osrm.org/route/v1/driving/${start};${end}?overview=full&geometries=geojson`;
+    const url = `https://router.project-osrm.org/route/v1/driving/${start};${end}?overview=full&geometries=geojson&alternatives=true&steps=false`;
 
     try {
         const response = await fetch(url);
@@ -125,7 +119,12 @@ export const getRoadRoute = async (startPoint, endPoint) => {
             return null;
         }
 
-        const route = data.routes[0];
+        // Choose the shortest drivable route by distance among returned alternatives.
+        const route = data.routes.reduce((best, candidate) => {
+            const bestDistance = Number(best?.distance ?? Number.POSITIVE_INFINITY);
+            const candidateDistance = Number(candidate?.distance ?? Number.POSITIVE_INFINITY);
+            return candidateDistance < bestDistance ? candidate : best;
+        }, null);
         if (!route?.geometry?.coordinates || !Array.isArray(route.geometry.coordinates)) {
             return null;
         }

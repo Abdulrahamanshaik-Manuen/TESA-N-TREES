@@ -6,175 +6,105 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Teas & Trees - Rider Management System</title>
     <style>
-        :root {
-            --primary: #667eea;
-            --secondary: #764ba2;
-            --success: #28a745;
-            --warning: #ffc107;
-            --danger: #dc3545;
-            --dark: #2c3e50;
-            --light: #f8f9fa;
-        }
-
         * {
-            margin: 0;
-            padding: 0;
             box-sizing: border-box;
-            font-family: 'Segoe UI', system-ui, sans-serif;
+            font-family: system-ui, sans-serif;
         }
 
         body {
-            background: linear-gradient(135deg, var(--primary) 0%, var(--secondary) 100%);
-            min-height: 100vh;
-            padding: 20px;
-            display: flex;
-            justify-content: center;
-            align-items: flex-start;
+            margin: 0;
+            padding: 16px;
+            background: #f4f4f4;
         }
 
         .container {
-            width: 100%;
-            max-width: 1000px;
-            background: white;
-            border-radius: 16px;
-            box-shadow: 0 15px 35px rgba(0, 0, 0, 0.2);
-            overflow: hidden;
-            display: flex;
-            flex-direction: column;
+            max-width: 960px;
+            margin: 0 auto;
+            background: #fff;
+            border: 1px solid #ddd;
         }
 
         .header {
-            background: linear-gradient(135deg, var(--dark) 0%, #3498db 100%);
-            color: white;
-            padding: 30px 20px;
+            padding: 16px;
+            border-bottom: 1px solid #ddd;
             text-align: center;
-        }
-
-        .header h1 {
-            font-size: 2rem;
-            margin-bottom: 5px;
-        }
-
-        .header p {
-            opacity: 0.8;
-            font-size: 0.9rem;
         }
 
         .tabs {
             display: flex;
-            background: #eee;
             border-bottom: 1px solid #ddd;
         }
 
         .tab-btn {
             flex: 1;
-            padding: 15px;
-            border: none;
-            background: none;
+            padding: 10px;
+            border: 0;
+            background: #f7f7f7;
             cursor: pointer;
-            font-weight: 600;
-            color: #666;
-            transition: 0.3s;
-            border-bottom: 3px solid transparent;
         }
 
         .tab-btn.active {
-            background: white;
-            color: var(--primary);
-            border-bottom-color: var(--primary);
+            background: #fff;
+            border-bottom: 2px solid #333;
+            font-weight: 600;
         }
 
         .content {
-            padding: 30px;
+            padding: 16px;
         }
 
         .tab-pane {
             display: none;
-            animation: fadeIn 0.4s ease;
         }
 
         .tab-pane.active {
             display: block;
         }
 
-        @keyframes fadeIn {
-            from {
-                opacity: 0;
-                transform: translateY(10px);
-            }
-
-            to {
-                opacity: 1;
-                transform: translateY(0);
-            }
-        }
-
         .grid-form {
             display: grid;
             grid-template-columns: 1fr 1fr;
-            gap: 20px;
+            gap: 12px;
         }
 
         .form-group {
-            margin-bottom: 15px;
+            margin-bottom: 10px;
         }
 
-        .form-group.full {
+        .form-group.full,
+        .profile-photo-group {
             grid-column: span 2;
         }
 
         label {
             display: block;
-            margin-bottom: 8px;
+            margin-bottom: 6px;
             font-weight: 600;
-            font-size: 0.9rem;
-            color: #444;
         }
 
         input,
         select,
-        textarea {
+        textarea,
+        button {
             width: 100%;
-            padding: 12px;
-            border: 2px solid #e1e5e9;
-            border-radius: 8px;
-            font-size: 1rem;
-            transition: 0.3s;
-            margin-bottom: 8px;
-        }
-
-        input:focus {
-            outline: none;
-            border-color: var(--primary);
-            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+            padding: 10px;
+            border: 1px solid #bbb;
+            border-radius: 4px;
         }
 
         .file-input-wrapper {
-            position: relative;
-            background: #f9f9f9;
-            border: 2px dashed #ccc;
-            padding: 10px;
-            border-radius: 8px;
-            text-align: center;
-            transition: 0.3s;
-            margin-bottom: 10px;
-        }
-
-        .file-input-wrapper:hover {
-            border-color: var(--primary);
-            background: #f0f4ff;
+            padding: 8px;
+            border: 1px dashed #aaa;
+            background: #fafafa;
+            margin-bottom: 8px;
         }
 
         .preview-container {
-            margin-top: 10px;
             display: none;
-            position: relative;
-            border: 1px solid #ddd;
-            border-radius: 8px;
-            overflow: hidden;
-            background: #fff;
             max-height: 150px;
-            margin-bottom: 10px;
+            overflow: hidden;
+            border: 1px solid #ddd;
+            margin-bottom: 8px;
         }
 
         .preview-container img {
@@ -185,24 +115,19 @@
         }
 
         .profile-photo-group {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            margin-bottom: 25px;
-            grid-column: span 2;
+            text-align: center;
         }
 
         .profile-preview {
-            width: 120px;
-            height: 120px;
+            width: 96px;
+            height: 96px;
             border-radius: 50%;
-            border: 4px solid #eee;
-            margin-bottom: 10px;
+            margin: 0 auto 8px;
+            border: 1px solid #bbb;
             overflow: hidden;
-            background: #f0f0f0;
             display: flex;
-            justify-content: center;
             align-items: center;
+            justify-content: center;
         }
 
         .profile-preview img {
@@ -213,103 +138,50 @@
         }
 
         button {
-            width: 100%;
-            padding: 14px;
-            border: none;
-            border-radius: 8px;
-            background: var(--success);
-            color: white;
-            font-weight: 700;
+            background: #222;
+            color: #fff;
             cursor: pointer;
-            transition: 0.3s;
-            margin-top: 10px;
-        }
-
-        button:hover {
-            opacity: 0.9;
-            transform: translateY(-1px);
         }
 
         .status-tracker {
-            background: #fff;
-            border: 1px solid #e0e6ed;
-            border-radius: 12px;
-            padding: 35px 25px;
+            border: 1px solid #ddd;
+            padding: 20px;
             text-align: center;
-            max-width: 500px;
-            margin: auto;
-            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05);
+            max-width: 520px;
+            margin: 0 auto;
         }
 
         .status-icon {
-            font-size: 3.5rem;
-            margin-bottom: 20px;
+            font-size: 2rem;
+            margin-bottom: 8px;
         }
 
         .status-badge {
             display: inline-block;
-            padding: 8px 20px;
-            border-radius: 30px;
-            font-weight: bold;
-            text-transform: uppercase;
-            font-size: 0.85rem;
-            margin-bottom: 20px;
+            padding: 6px 12px;
+            border: 1px solid #999;
+            font-size: 12px;
+            margin-bottom: 10px;
         }
 
         .status-badge-pending {
-            background: var(--warning);
-            color: #856404;
+            background: #eee;
         }
 
         .message {
-            padding: 12px;
-            border-radius: 6px;
-            margin: 10px 0;
-            text-align: center;
+            margin: 8px 0;
+            padding: 8px;
+            border: 1px solid #ccc;
         }
 
         .message.success {
-            background: #d4edda;
-            color: #155724;
-            border: 1px solid #c3e6cb;
+            background: #eef9ee;
         }
 
         .message.error {
-            background: #f8d7da;
-            color: #721c24;
-            border: 1px solid #f5c6cb;
+            background: #fdecec;
         }
 
-        @media (max-width: 600px) {
-            body {
-                padding: 10px;
-            }
-
-            .header h1 {
-                font-size: 1.5rem;
-            }
-
-            .grid-form {
-                grid-template-columns: 1fr;
-                gap: 15px;
-            }
-
-            .form-group.full {
-                grid-column: span 1;
-            }
-
-            .profile-photo-group {
-                grid-column: span 1;
-            }
-
-            /* Prevent zoom on iOS and improve touch targets */
-            input,
-            select,
-            textarea,
-            button {
-                font-size: 16px;
-            }
-        }
     </style>
 </head>
 
@@ -599,7 +471,6 @@
                 const response = await fetch('/api/rider/login', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    credentials: 'include',
                     body: JSON.stringify({ phone, action: 'send_otp' })
                 });
 
@@ -629,28 +500,44 @@
             const otp = document.getElementById('loginOtp').value;
             const messageDiv = document.getElementById('loginMessage');
 
+            const persistRiderToken = (token) => {
+                if (!token) return;
+                sessionStorage.setItem('riderToken', token);
+                localStorage.setItem('riderToken', token);
+            };
+
+            const clearRiderToken = () => {
+                sessionStorage.removeItem('riderToken');
+                localStorage.removeItem('riderToken');
+            };
+
             if (!otp) {
                 messageDiv.innerHTML = `<div class="message error">Please enter OTP</div>`;
                 return;
             }
 
+            // Prevent stale previous-session identity from being reused on failed login.
+            clearRiderToken();
+
             try {
                 const response = await fetch('/api/rider/login', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    credentials: 'include',
                     body: JSON.stringify({ phone, otp })
                 });
 
                 const result = await response.json();
 
                 if (response.ok) {
-                    messageDiv.innerHTML = `<div class="message success">${result.message}</div>`;
-                    if (result.token) {
-                        localStorage.setItem('riderToken', result.token);
-                    } else {
-                        localStorage.removeItem('riderToken');
+                    if (!result.token) {
+                        messageDiv.innerHTML = `<div class="message error">Login succeeded but no session token was returned. Please try again.</div>`;
+                        clearRiderToken();
+                        return;
                     }
+
+                    messageDiv.innerHTML = `<div class="message success">${result.message}</div>`;
+                    clearRiderToken();
+                    persistRiderToken(result.token);
 
                     setTimeout(() => {
                         window.location.href = '/riderDashboard';

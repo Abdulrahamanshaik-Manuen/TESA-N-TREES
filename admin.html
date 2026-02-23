@@ -6,7 +6,10 @@
     <title>Admin Approval - Teas & Trees</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
 </head>
 
 <body>
@@ -43,9 +46,48 @@
 
     <script src="/socket.io/socket.io.js"></script>
     <script>
+        const DASHBOARD_DEFAULT_ZOOM = 0.9;
         const socket = io();
         let adminMap = null;
+        let riderClusterLayer = null;
         const riderMarkers = new Map();
+        let storeMarker = null;
+        let mapReloadTimer = null;
+        let riderUpdateFlushTimer = null;
+        let liveOnlineRiderIds = new Set();
+        const pendingRiderUpdates = new Map();
+        const REGION_GRID_SIZE_DEG = 0.1;
+        const subscribedRegions = new Set();
+        const TEAS_N_TREES_LOCATION = {
+            name: 'Teas n Trees',
+            lat: 16.309174,
+            lng: 80.430949,
+            address: 'Guntur'
+        };
+
+        function applyDefaultDashboardZoom() {
+            const zoom = Number(DASHBOARD_DEFAULT_ZOOM);
+            if (!Number.isFinite(zoom) || zoom <= 0) return;
+
+            const isSmallScreen = window.matchMedia('(max-width: 768px)').matches;
+            if (isSmallScreen) {
+                document.body.style.zoom = '1';
+                document.body.style.transform = '';
+                document.body.style.transformOrigin = '';
+                document.body.style.width = '';
+                return;
+            }
+
+            document.body.style.zoom = String(zoom);
+            if (!('zoom' in document.body.style)) {
+                document.body.style.transformOrigin = 'top left';
+                document.body.style.transform = `scale(${zoom})`;
+                document.body.style.width = `${100 / zoom}%`;
+            }
+        }
+
+        applyDefaultDashboardZoom();
+        window.addEventListener('resize', applyDefaultDashboardZoom);
 
         socket.on('connect', () => {
             socket.emit('register_admin');
@@ -58,8 +100,7 @@
 
         socket.on('order_response', (payload) => {
             if (payload.action === 'accepted') {
-                const otpText = payload.deliveryOTP ? ` | OTP: ${payload.deliveryOTP}` : '';
-                addOrderEvent(`Accepted: ${payload.orderCode} by ${payload.riderName}${otpText}`);
+                addOrderEvent(`Accepted: ${payload.orderCode} by ${payload.riderName}`);
             } else if (payload.action === 'rejected') {
                 addOrderEvent(`Rejected: ${payload.orderCode} by ${payload.riderName}`);
             }
@@ -69,7 +110,7 @@
 
         socket.on('rider_location_update', (payload = {}) => {
             if (!payload.riderId || !payload.coordinates) return;
-            upsertRiderMarker({
+            pendingRiderUpdates.set(String(payload.riderId), {
                 _id: payload.riderId,
                 name: payload.name || 'Rider',
                 phone: payload.phone || 'N/A',
@@ -77,12 +118,43 @@
                 isOnline: true,
                 coordinates: payload.coordinates
             });
-            refreshRiderMapCounts();
+            flushPendingRiderUpdatesDebounced();
         });
 
         socket.on('rider_status_update', () => {
-            loadAllRidersMapData();
+            scheduleRidersReload();
         });
+
+        socket.on('online_riders_update', (payload = {}) => {
+            const ids = Array.isArray(payload.onlineRiderIds) ? payload.onlineRiderIds : [];
+            liveOnlineRiderIds = new Set(ids.map((id) => String(id)));
+            scheduleRidersReload();
+        });
+
+        function scheduleRidersReload() {
+            if (mapReloadTimer) clearTimeout(mapReloadTimer);
+            mapReloadTimer = setTimeout(() => {
+                loadAllRidersMapData();
+            }, 120);
+        }
+
+        function flushPendingRiderUpdatesDebounced() {
+            if (riderUpdateFlushTimer) return;
+            riderUpdateFlushTimer = setTimeout(() => {
+                riderUpdateFlushTimer = null;
+                const updates = Array.from(pendingRiderUpdates.values());
+                pendingRiderUpdates.clear();
+                updates.forEach((rider) => {
+                    const latLng = getRiderLatLng(rider);
+                    if (!latLng || !isInCurrentViewport(latLng)) {
+                        removeRiderMarker(getRiderId(rider));
+                        return;
+                    }
+                    upsertRiderMarker(rider);
+                });
+                refreshRiderMapCounts();
+            }, 350);
+        }
 
         function addOrderEvent(message) {
             const list = document.getElementById('orderLiveFeedItems');
@@ -163,14 +235,92 @@
 
         function initAdminMap() {
             if (adminMap || typeof L === 'undefined') return;
-            adminMap = L.map('adminMapContainer').setView([20.5937, 78.9629], 5);
+            adminMap = L.map('adminMapContainer').setView([TEAS_N_TREES_LOCATION.lat, TEAS_N_TREES_LOCATION.lng], 14);
 
             L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
                 attribution: '© OpenStreetMap contributors'
             }).addTo(adminMap);
 
+            const storeIcon = L.divIcon({
+                className: '',
+                html: '<div style="width:32px;height:32px;border-radius:50%;background:#14532d;color:#fff;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:700;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.35);">🍵</div>',
+                iconSize: [32, 32],
+                iconAnchor: [16, 16]
+            });
+
+            storeMarker = L.marker([TEAS_N_TREES_LOCATION.lat, TEAS_N_TREES_LOCATION.lng], {
+                title: TEAS_N_TREES_LOCATION.name,
+                icon: storeIcon
+            }).addTo(adminMap);
+            storeMarker.bindPopup(`<strong>${TEAS_N_TREES_LOCATION.name}</strong><br>${TEAS_N_TREES_LOCATION.address}`);
+
+            if (typeof L.markerClusterGroup === 'function') {
+                riderClusterLayer = L.markerClusterGroup({
+                    chunkedLoading: true,
+                    chunkInterval: 120,
+                    chunkDelay: 20,
+                    maxClusterRadius: 45
+                });
+                adminMap.addLayer(riderClusterLayer);
+            }
+
+            adminMap.on('moveend zoomend', () => {
+                subscribeToCurrentRegions();
+                scheduleRidersReload();
+            });
+            subscribeToCurrentRegions();
+
             // Ensure proper rendering after container/layout paint.
             setTimeout(() => adminMap.invalidateSize(), 100);
+        }
+
+        function isInCurrentViewport(latLng) {
+            if (!adminMap || !latLng) return true;
+            const bounds = adminMap.getBounds();
+            return bounds.contains([latLng.lat, latLng.lng]);
+        }
+
+        function getViewportBounds() {
+            if (!adminMap) return null;
+            const bounds = adminMap.getBounds();
+            return {
+                minLat: bounds.getSouth(),
+                maxLat: bounds.getNorth(),
+                minLng: bounds.getWest(),
+                maxLng: bounds.getEast()
+            };
+        }
+
+        function toRegionBucket(value) {
+            return Math.floor(Number(value) / REGION_GRID_SIZE_DEG);
+        }
+
+        function computeRegionsFromViewport() {
+            const viewport = getViewportBounds();
+            if (!viewport) return [];
+            const minLatBucket = toRegionBucket(viewport.minLat);
+            const maxLatBucket = toRegionBucket(viewport.maxLat);
+            const minLngBucket = toRegionBucket(viewport.minLng);
+            const maxLngBucket = toRegionBucket(viewport.maxLng);
+            const regions = [];
+            for (let latB = minLatBucket; latB <= maxLatBucket; latB++) {
+                for (let lngB = minLngBucket; lngB <= maxLngBucket; lngB++) {
+                    regions.push(`${latB}:${lngB}`);
+                    if (regions.length >= 400) return regions;
+                }
+            }
+            return regions;
+        }
+
+        function subscribeToCurrentRegions() {
+            const nextRegions = computeRegionsFromViewport();
+            const changed =
+                nextRegions.length !== subscribedRegions.size ||
+                nextRegions.some((r) => !subscribedRegions.has(r));
+            if (!changed) return;
+            subscribedRegions.clear();
+            nextRegions.forEach((r) => subscribedRegions.add(r));
+            socket.emit('admin_subscribe_regions', { regions: nextRegions });
         }
 
         function getRiderLatLng(rider) {
@@ -189,18 +339,30 @@
                     <strong>${rider.name || 'Rider'}</strong><br>
                     Phone: ${rider.phone || 'N/A'}<br>
                     Location: ${rider.Location || 'N/A'}<br>
-                    Status: ${rider.isOnline ? 'Online' : 'Offline'}
+                    Status: ${isRiderLiveOnline(rider) ? 'Online' : 'Offline'}
                 </div>
             `;
         }
 
+        function getRiderId(rider) {
+            return String(rider?._id || rider?.id || rider?.riderId || '');
+        }
+
+        function isRiderLiveOnline(rider) {
+            const riderId = getRiderId(rider);
+            if (liveOnlineRiderIds.size > 0 && riderId) {
+                return liveOnlineRiderIds.has(riderId) && Boolean(rider?.isOnline);
+            }
+            return Boolean(rider?.isOnline);
+        }
+
         function upsertRiderMarker(rider) {
             if (!adminMap) return;
-            if (!rider || !rider.isOnline) return;
+            if (!rider || !isRiderLiveOnline(rider)) return;
             const latLng = getRiderLatLng(rider);
             if (!latLng) return;
 
-            const riderId = String(rider._id || rider.id || rider.riderId || '');
+            const riderId = getRiderId(rider);
             if (!riderId) return;
 
             const existing = riderMarkers.get(riderId);
@@ -210,14 +372,41 @@
                 return;
             }
 
-            const marker = L.marker([latLng.lat, latLng.lng]).addTo(adminMap);
+            const riderIcon = L.divIcon({
+                className: '',
+                html: '<div style="width:34px;height:34px;border-radius:50%;background:#fef9c3;display:flex;align-items:center;justify-content:center;font-size:26px;line-height:1;border:1px solid #fde68a;">🚴</div>',
+                iconSize: [34, 34],
+                iconAnchor: [17, 17]
+            });
+            const marker = L.marker([latLng.lat, latLng.lng], { icon: riderIcon });
             marker.bindPopup(markerPopupHtml(rider));
+            if (riderClusterLayer) {
+                riderClusterLayer.addLayer(marker);
+            } else {
+                marker.addTo(adminMap);
+            }
             riderMarkers.set(riderId, marker);
+        }
+
+        function removeRiderMarker(riderId) {
+            const id = String(riderId || '');
+            const marker = riderMarkers.get(id);
+            if (!marker) return;
+            if (riderClusterLayer) {
+                riderClusterLayer.removeLayer(marker);
+            } else if (adminMap) {
+                adminMap.removeLayer(marker);
+            }
+            riderMarkers.delete(id);
         }
 
         function clearRiderMarkers() {
             riderMarkers.forEach((marker) => {
-                if (adminMap) adminMap.removeLayer(marker);
+                if (riderClusterLayer) {
+                    riderClusterLayer.removeLayer(marker);
+                } else if (adminMap) {
+                    adminMap.removeLayer(marker);
+                }
             });
             riderMarkers.clear();
         }
@@ -225,18 +414,22 @@
         function fitMapToRiders() {
             if (!adminMap) return;
             if (riderMarkers.size === 0) {
-                adminMap.setView([20.5937, 78.9629], 5);
+                adminMap.setView([TEAS_N_TREES_LOCATION.lat, TEAS_N_TREES_LOCATION.lng], 14);
                 return;
             }
-            const bounds = L.latLngBounds(Array.from(riderMarkers.values()).map((m) => m.getLatLng()));
+            const mapPoints = Array.from(riderMarkers.values()).map((m) => m.getLatLng());
+            if (storeMarker) {
+                mapPoints.push(storeMarker.getLatLng());
+            }
+            const bounds = L.latLngBounds(mapPoints);
             adminMap.fitBounds(bounds, { padding: [30, 30] });
         }
 
         function refreshRiderMapCounts(riders = null) {
             if (Array.isArray(riders)) {
                 const total = riders.length;
-                const online = riders.filter((r) => r.isOnline).length;
-                const mapped = riders.filter((r) => r.isOnline && getRiderLatLng(r)).length;
+                const online = riders.filter((r) => isRiderLiveOnline(r)).length;
+                const mapped = riders.filter((r) => isRiderLiveOnline(r) && getRiderLatLng(r)).length;
                 document.getElementById('totalRidersCount').textContent = String(total);
                 document.getElementById('onlineRidersCount').textContent = String(online);
                 document.getElementById('mappedRidersCount').textContent = String(mapped);
@@ -248,17 +441,36 @@
 
         async function loadAllRidersMapData() {
             try {
-                const response = await fetch('/api/admin/riders', {
+                const viewport = getViewportBounds();
+                const query = new URLSearchParams({
+                    onlineOnly: 'true',
+                    limit: '2000'
+                });
+                if (viewport) {
+                    query.set('minLat', String(viewport.minLat));
+                    query.set('maxLat', String(viewport.maxLat));
+                    query.set('minLng', String(viewport.minLng));
+                    query.set('maxLng', String(viewport.maxLng));
+                }
+
+                const response = await fetch(`/api/admin/riders?${query.toString()}`, {
                     credentials: 'include'
                 });
                 const data = await response.json();
                 if (!response.ok) return;
 
-                const allRiders = data.riders || [];
-                const onlineRiders = allRiders.filter((r) => r.isOnline);
+                const allRiders = (data.riders || []).filter((rider, idx, arr) => {
+                    const currentId = String(rider?._id || rider?.id || '');
+                    if (!currentId) return true;
+                    return arr.findIndex((x) => String(x?._id || x?.id || '') === currentId) === idx;
+                });
+                const onlineRiders = allRiders.filter((r) => isRiderLiveOnline(r));
                 refreshRiderMapCounts(allRiders);
 
-                clearRiderMarkers();
+                const nextIds = new Set(onlineRiders.map((r) => getRiderId(r)));
+                Array.from(riderMarkers.keys()).forEach((id) => {
+                    if (!nextIds.has(id)) removeRiderMarker(id);
+                });
                 onlineRiders.forEach((rider) => upsertRiderMarker(rider));
                 fitMapToRiders();
                 setTimeout(() => adminMap && adminMap.invalidateSize(), 50);

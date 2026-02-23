@@ -76,4 +76,7 @@ const riderSchema = new mongoose.Schema({
     }]
 }, { timestamps: true });
 
+riderSchema.index({ currentLocation: '2dsphere' });
+riderSchema.index({ isOnline: 1, updatedAt: -1 });
+
 export default mongoose.model("Rider", riderSchema);

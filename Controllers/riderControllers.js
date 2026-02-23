@@ -3,20 +3,12 @@ import Order from '../models/order.js';
 import '../models/customer.js';
 import OTP from '../models/otp.js';
 import generateOTP from '../utils/otpGenerator.js';
+import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import jwtConfig from '../config/jwt.js';
 import { v2 as cloudinary } from 'cloudinary';
 import { addTokenSession } from '../utils/tokenSession.js';
 import { getCoordinates, getAddress, getRoadRoute } from '../services/geoLocation.js';
-
-const setAuthCookie = (res, token) => {
-    res.cookie('token', token, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production',
-        maxAge: 30 * 24 * 60 * 60 * 1000
-    });
-};
 
 // Configure Cloudinary for image storage using environment variables
 cloudinary.config({
@@ -79,6 +71,31 @@ const getImageUrl = (resource, id, type, docType) => {
     if (!resource) return null;
     if (typeof resource === 'string' && resource.startsWith('http')) return resource;
     return type === 'profile' ? `/api/rider/profile/photo/${id}` : `/api/rider/documents/${docType}/${id}`;
+};
+
+// In-memory simulation store for backend-only rider lifecycle testing.
+const simDb = {
+    riders: new Map(),
+    orders: new Map()
+};
+
+const simNow = () => new Date().toISOString();
+const simId = (prefix) => `${prefix}_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+const REGION_GRID_SIZE_DEG = 0.1;
+const getRegionKeyFromCoords = (lat, lng) => {
+    const latNum = Number(lat);
+    const lngNum = Number(lng);
+    if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) return null;
+    const latBucket = Math.floor(latNum / REGION_GRID_SIZE_DEG);
+    const lngBucket = Math.floor(lngNum / REGION_GRID_SIZE_DEG);
+    return `${latBucket}:${lngBucket}`;
+};
+
+const toSimPoint = (value = {}) => {
+    const lat = Number(value.lat ?? value.latitude);
+    const lng = Number(value.lng ?? value.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    return { lat, lng };
 };
 
 /**
@@ -227,8 +244,6 @@ export const loginRider = async (req, res) => {
         });
         addTokenSession(rider, token);
         await rider.save();
-
-        setAuthCookie(res, token);
 
         res.json({
             success: true,
@@ -439,7 +454,7 @@ export const updateLocation = async (req, res) => {
 
         // Emit real-time location update for tracking
         if (req.io) {
-            req.io.emit('rider_location_update', {
+            const payload = {
                 riderId: rider._id,
                 name: rider.name,
                 phone: rider.phone,
@@ -450,7 +465,15 @@ export const updateLocation = async (req, res) => {
                     : null,
                 orderId: activeOrder ? activeOrder._id : null,
                 customerId: activeOrder ? activeOrder.customer : null
-            });
+            };
+
+            const coords = payload.coordinates || {};
+            const regionKey = getRegionKeyFromCoords(coords.latitude, coords.longitude);
+            if (regionKey) {
+                req.io.to(`admins_region:${regionKey}`).emit('rider_location_update', payload);
+            } else {
+                req.io.to('admins').emit('rider_location_update', payload);
+            }
         }
 
         res.json({
@@ -679,6 +702,86 @@ export const getAvailableOrders = async (req, res) => {
         res.status(500).json({ message: error.message });
     }
 };
+
+// =========================
+// GET CURRENT ORDER
+// GET /api/rider/current-order
+// =========================
+/**
+ * Returns the rider's current active order with next-stop location hints.
+ */
+export const getCurrentOrder = async (req, res) => {
+    try {
+        const riderId = req.rider ? req.rider._id : req.user.id;
+        const order = await Order.findOne({
+            rider: riderId,
+            status: { $in: ['accepted', 'picked_up', 'on_the_way'] }
+        }).sort({ acceptedAt: -1, createdAt: -1 });
+
+        if (!order) {
+            return res.json({ success: true, currentOrder: null });
+        }
+
+        const normalizedStatus = String(order.status || '').toLowerCase();
+        const nextStop = normalizedStatus === 'accepted'
+            ? {
+                type: 'pickup',
+                location: order.pickupLocation || null,
+                coordinates: order.pickupCoordinates || null
+            }
+            : {
+                type: 'drop',
+                location: order.dropLocation || null,
+                coordinates: order.dropCoordinates || null
+            };
+
+        return res.json({
+            success: true,
+            currentOrder: {
+                ...order.toObject(),
+                nextStop
+            }
+        });
+    } catch (error) {
+        return res.status(500).json({ message: error.message });
+    }
+};
+
+// =========================
+// CHECK ORDER CLAIMABILITY
+// GET /api/rider/orders/:orderId/claimable
+// =========================
+/**
+ * Checks whether a pending order is still claimable by the logged-in rider.
+ */
+export const isOrderClaimable = async (req, res) => {
+    try {
+        const riderId = req.rider?._id || req.user?.id;
+        const { orderId } = req.params;
+
+        if (!orderId) {
+            return res.status(400).json({ success: false, message: 'orderId required' });
+        }
+
+        const order = await Order.findOne({
+            _id: orderId,
+            status: 'pending',
+            $or: [
+                { rider: null },
+                ...(riderId ? [{ rider: riderId }] : [])
+            ],
+            ...(riderId ? { rejectedBy: { $ne: riderId } } : {})
+        }).select('_id');
+
+        return res.json({
+            success: true,
+            orderId,
+            claimable: Boolean(order)
+        });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
 // =========================
 // ACCEPT ORDER
 // PUT /api/rider/accept/:orderId
@@ -686,59 +789,74 @@ export const getAvailableOrders = async (req, res) => {
 /**
  * Allows a rider to accept a pending order.
  * - Checks if the rider already has an active order.
- * - Generates a delivery OTP for the order.
  */
 export const acceptOrder = async (req, res) => {
+    const { orderId } = req.params;
+    let session = null;
     try {
-        const { orderId } = req.params;
-
-        // Check if rider already has an active order
-        const activeOrder = await Order.findOne({
-            rider: req.rider._id,
-            status: { $in: ['accepted', 'picked_up', 'on_the_way'] }
-        });
-        if (activeOrder) {
-            return res.status(400).json({ message: "You already have an active order. Complete it first." });
-        }
-
         const acceptedAt = new Date();
-        const deliveryOTP = Math.floor(1000 + Math.random() * 9000).toString();
+        let order = null;
 
-        // Atomic claim to prevent two riders accepting the same order at the same time.
-        const order = await Order.findOneAndUpdate(
-            {
-                _id: orderId,
-                status: "pending",
-                rider: null,
-                rejectedBy: { $ne: req.rider._id }
-            },
-            {
-                $set: {
-                    rider: req.rider._id,
-                    status: "accepted",
-                    acceptedAt,
-                    deliveryOTP
+        session = await mongoose.startSession();
+        await session.withTransaction(async () => {
+            // Check if rider already has an active order in the same transaction.
+            const activeOrder = await Order.findOne({
+                rider: req.rider._id,
+                status: { $in: ['accepted', 'picked_up', 'on_the_way'] }
+            }).session(session);
+
+            if (activeOrder) {
+                const err = new Error("You already have an active order. Complete it first.");
+                err.status = 400;
+                throw err;
+            }
+
+            // Atomic claim to prevent two riders accepting the same order at the same time.
+            order = await Order.findOneAndUpdate(
+                {
+                    _id: orderId,
+                    status: "pending",
+                    $or: [
+                        { rider: null },
+                        { rider: req.rider._id }
+                    ],
+                    rejectedBy: { $ne: req.rider._id }
                 },
-                $push: {
-                    history: {
-                        status: 'accepted',
-                        timestamp: acceptedAt,
-                        updatedBy: req.rider._id,
-                        updatedByModel: 'Rider'
+                {
+                    $set: {
+                        rider: req.rider._id,
+                        status: "accepted",
+                        orderState: "PICKUP_IN_PROGRESS",
+                        acceptedAt
+                    },
+                    $push: {
+                        history: {
+                            status: 'accepted',
+                            timestamp: acceptedAt,
+                            updatedBy: req.rider._id,
+                            updatedByModel: 'Rider'
+                        }
                     }
-                }
-            },
-            { new: true }
-        );
+                },
+                { new: true, session }
+            );
 
-        if (!order) {
-            return res.status(409).json({ message: "Order already accepted by another rider." });
-        }
-
-        console.log(`[DELIVERY OTP] Order ${order.orderId} | Rider ${req.rider.name} (${req.rider._id}) | OTP: ${deliveryOTP}`);
+            if (!order) {
+                const err = new Error("Order already accepted by another rider.");
+                err.status = 409;
+                throw err;
+            }
+        });
 
         // Emit status update
         if (req.io) {
+            req.io.to(`rider:${String(req.rider._id)}`).emit('order_accept_result', {
+                orderId: order._id,
+                orderCode: order.orderId,
+                riderId: req.rider._id,
+                status: 'accepted',
+                message: 'Order accepted successfully'
+            });
             req.io.emit('order_status_update', { orderId: order._id, status: order.status, riderId: req.rider._id });
             req.io.emit('order_taken', {
                 orderId: order._id,
@@ -752,8 +870,7 @@ export const acceptOrder = async (req, res) => {
                 orderCode: order.orderId,
                 riderId: req.rider._id,
                 riderName: req.rider.name,
-                status: order.status,
-                deliveryOTP
+                status: order.status
             });
         }
 
@@ -763,7 +880,21 @@ export const acceptOrder = async (req, res) => {
             order
         });
     } catch (error) {
-        res.status(500).json({ message: error.message });
+        const status = Number(error?.status) || 500;
+        if (req.io && (status === 400 || status === 409)) {
+            req.io.to(`rider:${String(req.rider._id)}`).emit('order_accept_result', {
+                orderId,
+                riderId: req.rider._id,
+                status: 'failed',
+                code: status,
+                message: error.message
+            });
+        }
+        res.status(status).json({ message: error.message });
+    } finally {
+        if (session) {
+            session.endSession();
+        }
     }
 };
 // =========================
@@ -802,6 +933,7 @@ export const rejectOrder = async (req, res) => {
         // If the order was specifically assigned to this rider, release it back to the pool
         if (order.rider && String(order.rider) === String(req.rider._id)) {
             order.rider = null;
+            order.orderState = 'PENDING';
         }
 
         order.history = order.history || [];
@@ -854,6 +986,7 @@ export const pickUpOrder = async (req, res) => {
         }
 
         order.status = "picked_up";
+        order.orderState = "PICKED_UP";
         order.pickedUpAt = new Date();
 
         // Add to history
@@ -901,6 +1034,7 @@ export const startDelivery = async (req, res) => {
         }
 
         order.status = "on_the_way";
+        order.orderState = "DELIVERY_IN_PROGRESS";
         order.onTheWayAt = new Date();
 
         // Add to history
@@ -928,16 +1062,15 @@ export const startDelivery = async (req, res) => {
     }
 };
 // =========================
-// VERIFY OTP & COMPLETE DELIVERY
-// POST /api/rider/verify-otp/:orderId
+// COMPLETE DELIVERY
+// POST /api/rider/complete/:orderId
 // =========================
 /**
- * Completes the delivery by verifying the OTP provided by the customer.
+ * Completes the delivery for rider-assigned order without OTP verification.
  */
 export const verifyOTPAndDeliver = async (req, res) => {
     try {
         const { orderId } = req.params;
-        const { otp } = req.body;
 
         const order = await Order.findOne({ _id: orderId, rider: req.rider._id });
         if (!order) {
@@ -948,13 +1081,9 @@ export const verifyOTPAndDeliver = async (req, res) => {
             return res.status(400).json({ message: "Order is not out for delivery" });
         }
 
-        if (order.deliveryOTP !== otp) {
-            return res.status(400).json({ message: "Invalid OTP" });
-        }
-
         order.status = "delivered";
+        order.orderState = "DELIVERED";
         order.deliveredAt = new Date();
-        order.deliveryOTP = undefined; // Clear OTP after successful delivery
 
         // Add to history
         order.history = order.history || [];
@@ -1156,12 +1285,19 @@ export const uploadRiderDocuments = async (req, res) => {
 
         // Emit real-time location update for tracking
         if (req.io) {
-            req.io.emit('rider_location_update', {
+            const payload = {
                 riderId: rider._id,
                 Location: rider.Location,
                 direction: rider.direction,
                 coordinates: rider.currentLocation?.coordinates ? { longitude: rider.currentLocation.coordinates[0], latitude: rider.currentLocation.coordinates[1] } : null
-            });
+            };
+            const coords = payload.coordinates || {};
+            const regionKey = getRegionKeyFromCoords(coords.latitude, coords.longitude);
+            if (regionKey) {
+                req.io.to(`admins_region:${regionKey}`).emit('rider_location_update', payload);
+            } else {
+                req.io.to('admins').emit('rider_location_update', payload);
+            }
         }
 
         res.json({
@@ -1494,5 +1630,216 @@ export const riderOffline = async (req, res) => {
         });
     } catch (error) {
         res.status(500).json({ message: error.message });
+    }
+};
+
+// =========================
+// IN-MEMORY SIMULATION APIs
+// =========================
+
+export const simCreateOrder = async (req, res) => {
+    try {
+        const restaurant = toSimPoint(req.body.restaurant);
+        const customer = toSimPoint(req.body.customer);
+        const items = Array.isArray(req.body.items) ? req.body.items : [];
+        const amount = Number(req.body.amount ?? 0);
+
+        if (!restaurant || !customer) {
+            return res.status(400).json({ success: false, message: 'restaurant/customer coordinates required' });
+        }
+
+        const order = {
+            id: simId('ord'),
+            status: 'pending',
+            riderId: null,
+            restaurant,
+            customer,
+            items,
+            amount,
+            createdAt: simNow(),
+            acceptedAt: null,
+            pickedUpAt: null,
+            onTheWayAt: null,
+            deliveredAt: null
+        };
+
+        simDb.orders.set(order.id, order);
+        return res.status(201).json({ success: true, order });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+export const simGetAvailableOrders = async (req, res) => {
+    try {
+        const orders = [...simDb.orders.values()].filter((o) => o.status === 'pending');
+        return res.json({ success: true, orders });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+export const simAcceptOrder = async (req, res) => {
+    try {
+        const order = simDb.orders.get(req.params.orderId);
+        const riderId = String(req.body.riderId || '').trim();
+        if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+        if (!riderId) return res.status(400).json({ success: false, message: 'riderId required' });
+
+        // Atomic-style conditional update for in-memory simulation.
+        if (order.status !== 'pending' || order.riderId) {
+            return res.status(409).json({ success: false, message: 'Order already accepted' });
+        }
+
+        order.status = 'accepted';
+        order.riderId = riderId;
+        order.acceptedAt = simNow();
+        simDb.orders.set(order.id, order);
+        return res.json({ success: true, order });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+export const simPickupOrder = async (req, res) => {
+    try {
+        const order = simDb.orders.get(req.params.orderId);
+        const riderId = String(req.body.riderId || '').trim();
+        if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+        if (!riderId) return res.status(400).json({ success: false, message: 'riderId required' });
+        if (order.riderId !== riderId) return res.status(403).json({ success: false, message: 'Not your order' });
+        if (order.status !== 'accepted') return res.status(400).json({ success: false, message: 'Order must be accepted first' });
+
+        order.status = 'picked_up';
+        order.pickedUpAt = simNow();
+        simDb.orders.set(order.id, order);
+        return res.json({ success: true, order });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+export const simStartDelivery = async (req, res) => {
+    try {
+        const order = simDb.orders.get(req.params.orderId);
+        const riderId = String(req.body.riderId || '').trim();
+        if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+        if (!riderId) return res.status(400).json({ success: false, message: 'riderId required' });
+        if (order.riderId !== riderId) return res.status(403).json({ success: false, message: 'Not your order' });
+        if (order.status !== 'picked_up') return res.status(400).json({ success: false, message: 'Pickup required first' });
+
+        order.status = 'on_the_way';
+        order.onTheWayAt = simNow();
+        simDb.orders.set(order.id, order);
+        return res.json({ success: true, order });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+export const simDeliverOrder = async (req, res) => {
+    try {
+        const order = simDb.orders.get(req.params.orderId);
+        const riderId = String(req.body.riderId || '').trim();
+        if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+        if (!riderId) return res.status(400).json({ success: false, message: 'riderId required' });
+        if (order.riderId !== riderId) return res.status(403).json({ success: false, message: 'Not your order' });
+        if (!['picked_up', 'on_the_way'].includes(order.status)) {
+            return res.status(400).json({ success: false, message: 'Order not ready for delivery completion' });
+        }
+
+        order.status = 'delivered';
+        order.deliveredAt = simNow();
+        simDb.orders.set(order.id, order);
+        return res.json({ success: true, order });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+export const simUpdateRiderLocation = async (req, res) => {
+    try {
+        const riderId = String(req.params.riderId || '').trim();
+        const lat = Number(req.body.lat ?? req.body.latitude);
+        const lng = Number(req.body.lng ?? req.body.longitude);
+        const name = String(req.body.name || 'Rider').trim() || 'Rider';
+
+        if (!riderId) return res.status(400).json({ success: false, message: 'riderId required' });
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+            return res.status(400).json({ success: false, message: 'Valid lat/lng required' });
+        }
+
+        const rider = simDb.riders.get(riderId) || { id: riderId, name, isOnline: true };
+        rider.lat = lat;
+        rider.lng = lng;
+        rider.name = name;
+        simDb.riders.set(riderId, rider);
+
+        return res.json({ success: true, rider });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+export const simGetPhase1Route = async (req, res) => {
+    try {
+        const order = simDb.orders.get(req.params.orderId);
+        if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+        if (!order.riderId) return res.status(400).json({ success: false, message: 'Order not assigned' });
+
+        const rider = simDb.riders.get(order.riderId);
+        if (!rider || !Number.isFinite(Number(rider.lat)) || !Number.isFinite(Number(rider.lng))) {
+            return res.status(404).json({ success: false, message: 'Rider location not found' });
+        }
+
+        const route = await getRoadRoute(
+            { lat: rider.lat, lng: rider.lng },
+            { lat: order.restaurant.lat, lng: order.restaurant.lng }
+        );
+
+        return res.json({
+            success: true,
+            phase: 'rider_to_restaurant',
+            from: { lat: rider.lat, lng: rider.lng },
+            to: order.restaurant,
+            route: route || null
+        });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+export const simGetPhase2Route = async (req, res) => {
+    try {
+        const order = simDb.orders.get(req.params.orderId);
+        if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+        if (!['picked_up', 'on_the_way', 'delivered'].includes(order.status)) {
+            return res.status(400).json({ success: false, message: 'Phase 2 starts after pickup' });
+        }
+
+        const route = await getRoadRoute(
+            { lat: order.restaurant.lat, lng: order.restaurant.lng },
+            { lat: order.customer.lat, lng: order.customer.lng }
+        );
+
+        return res.json({
+            success: true,
+            phase: 'restaurant_to_customer',
+            from: order.restaurant,
+            to: order.customer,
+            route: route || null
+        });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+export const simGetOrder = async (req, res) => {
+    try {
+        const order = simDb.orders.get(req.params.orderId);
+        if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+        return res.json({ success: true, order });
+    } catch (error) {
+        return res.status(500).json({ success: false, message: error.message });
     }
 };
