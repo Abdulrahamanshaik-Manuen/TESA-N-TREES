@@ -2,7 +2,7 @@ import fetch from 'node-fetch';
 import TrackingOrder from '../models/trackingOrder.js';
 import { getAddress } from '../services/geoLocation.js';
 
-const TEAS_N_TREES_LOCATION = { lat: 16.309174, lng: 80.430949 };
+const TEAS_N_TREES_LOCATION = { lat: 16.3090654, lng: 80.4309655 };
 const ORDER_ID_PREFIX = 'TRK';
 const reverseGeocodeCache = new Map();
 
@@ -111,8 +111,7 @@ export const createTrackingOrder = async (req, res) => {
             });
         }
 
-        const restaurantLocation =
-            normalizeLocation(req.body?.restaurantLocation) || TEAS_N_TREES_LOCATION;
+        const restaurantLocation = { ...TEAS_N_TREES_LOCATION };
         const orderId = String(req.body?.orderId || '').trim() || buildOrderId();
 
         const existing = await TrackingOrder.findOne({ orderId });
@@ -291,3 +290,4 @@ export const listTrackingOrders = async (req, res) => {
         return res.status(500).json({ success: false, message: error.message });
     }
 };
+

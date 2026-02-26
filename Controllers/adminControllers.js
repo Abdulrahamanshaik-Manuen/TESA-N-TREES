@@ -9,6 +9,26 @@ import jwtConfig from '../config/jwt.js';
 import { addTokenSession } from '../utils/tokenSession.js';
 import { getCoordinates, getAddress } from '../services/geoLocation.js';
 
+const TEAS_N_TREES_PICKUP = {
+    name: "Teas'n'Trees",
+    latitude: 16.3090654,
+    longitude: 80.4309655
+};
+
+const toFiniteNumber = (value) => {
+    const num = Number(value);
+    return Number.isFinite(num) ? num : null;
+};
+
+const normalizeDropCoordinates = (coords) => {
+    if (!coords || typeof coords !== 'object') return null;
+    const latitude = toFiniteNumber(coords.latitude ?? coords.lat);
+    const longitude = toFiniteNumber(coords.longitude ?? coords.lng);
+    if (latitude === null || longitude === null) return null;
+    if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null;
+    return { latitude, longitude };
+};
+
 const setAuthCookie = (res, token) => {
     res.cookie('token', token, {
         httpOnly: true,
@@ -61,28 +81,40 @@ export const loginAdmin = async (req, res) => {
  */
 export const createOrder = async (req, res) => {
     try {
-        const { pickup, drop, items, amount, pickupCoordinates, dropCoordinates } = req.body;
+        const { drop, items, amount, dropCoordinates } = req.body;
 
-        let pCoords = pickupCoordinates;
-        let dCoords = dropCoordinates;
-        let pAddress = pickup;
-        let dAddress = drop;
-
-        // 1. Forward Geocoding: Address -> Coordinates
-        if (!pCoords && pAddress) {
-            pCoords = await getCoordinates(pAddress);
-        }
+        const pCoords = {
+            latitude: TEAS_N_TREES_PICKUP.latitude,
+            longitude: TEAS_N_TREES_PICKUP.longitude
+        };
+        let dCoords = normalizeDropCoordinates(dropCoordinates);
+        const pAddress = TEAS_N_TREES_PICKUP.name;
+        let dAddress = typeof drop === 'string' ? drop.trim() : '';
+        
         if (!dCoords && dAddress) {
             dCoords = await getCoordinates(dAddress);
         }
 
-        // 2. Reverse Geocoding: Coordinates -> Address
-        if (!pAddress && pCoords && pCoords.latitude && pCoords.longitude) {
-            pAddress = await getAddress(pCoords.latitude, pCoords.longitude);
+        if (!dAddress) {
+            return res.status(400).json({
+                success: false,
+                message: 'Drop address is required.'
+            });
         }
-        if (!dAddress && dCoords && dCoords.latitude && dCoords.longitude) {
-            dAddress = await getAddress(dCoords.latitude, dCoords.longitude);
+
+        // Routing requires valid coordinates; resolve them from address when not provided.
+        if (!dCoords?.latitude || !dCoords?.longitude) {
+            return res.status(400).json({
+                success: false,
+                message: 'Address not found on map. Please enter a complete drop address (landmark, area, city).'
+            });
         }
+
+        const resolvedDropAddress = await getAddress(dCoords.latitude, dCoords.longitude);
+        if (resolvedDropAddress) {
+            dAddress = resolvedDropAddress;
+        }
+        const finalDropLocation = dAddress || `${dCoords.latitude}, ${dCoords.longitude}`;
 
         // Try to find a customer to link, or create a dummy ID
         let customer = null;
@@ -116,7 +148,7 @@ export const createOrder = async (req, res) => {
             orderId: `TNT-${Date.now().toString().slice(-6)}`,
             customer: customer ? customer._id : new mongoose.Types.ObjectId(),
             pickupLocation: pAddress || "Unknown Location",
-            dropLocation: dAddress || "Unknown Location",
+            dropLocation: finalDropLocation,
             pickupCoordinates: pCoords,
             dropCoordinates: dCoords,
             totalAmount: amount || 100,
@@ -317,4 +349,5 @@ export const getRiderDetails = async (req, res) => {
         res.status(500).json({ message: error.message });
     }
 };
+
 

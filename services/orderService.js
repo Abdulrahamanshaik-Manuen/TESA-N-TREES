@@ -1,6 +1,12 @@
 import Order from "../models/order.js";
 import { getCoordinates, getAddress } from "./geoLocation.js";
 
+const TEAS_N_TREES_PICKUP = {
+    name: "Teas'n'Trees",
+    latitude: 16.3090654,
+    longitude: 80.4309655
+};
+
 // Generate a unique, friendly order ID. e.g., TNT-A1B2C3D4
 const generateOrderId = () => {
     const chars = '1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -15,26 +21,27 @@ const generateOrderId = () => {
   CUSTOMER → CREATE ORDER
  */
 export const createOrderService = async (customerId, orderData) => {
-    let pickupCoords = orderData.pickupCoordinates;
+    let pickupCoords = {
+        latitude: TEAS_N_TREES_PICKUP.latitude,
+        longitude: TEAS_N_TREES_PICKUP.longitude
+    };
     let dropCoords = orderData.dropCoordinates;
-    let pickupLoc = orderData.pickupLocation;
+    let pickupLoc = TEAS_N_TREES_PICKUP.name;
     let dropLoc = orderData.dropLocation;
 
     // 1. Forward Geocoding
-    if (!pickupCoords && pickupLoc) {
-        pickupCoords = await getCoordinates(pickupLoc);
-    }
     if (!dropCoords && dropLoc) {
         dropCoords = await getCoordinates(dropLoc);
     }
 
     // 2. Reverse Geocoding
-    if (!pickupLoc && pickupCoords?.latitude && pickupCoords?.longitude) {
-        pickupLoc = await getAddress(pickupCoords.latitude, pickupCoords.longitude);
-    }
     if (!dropLoc && dropCoords?.latitude && dropCoords?.longitude) {
         dropLoc = await getAddress(dropCoords.latitude, dropCoords.longitude);
     }
+    const finalDropLocation = dropLoc
+        || (dropCoords?.latitude && dropCoords?.longitude ? `${dropCoords.latitude}, ${dropCoords.longitude}` : '')
+        || String(orderData?.dropLocation || '').trim()
+        || "Unknown Drop Location";
 
     const order = await Order.create({
         orderId: `TNT-${generateOrderId()}`, // Add a custom, user-friendly order ID
@@ -42,7 +49,7 @@ export const createOrderService = async (customerId, orderData) => {
         items: orderData.items,
         totalAmount: orderData.totalAmount,
         pickupLocation: pickupLoc || "Unknown Location",
-        dropLocation: dropLoc || "Unknown Location",
+        dropLocation: finalDropLocation,
         pickupCoordinates: pickupCoords,
         dropCoordinates: dropCoords,
         status: "pending",
@@ -184,3 +191,4 @@ export const cancelOrderService = async (orderId, cancellerId, cancellerModel = 
 
     return order
 }
+

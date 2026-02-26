@@ -13,6 +13,7 @@ import adminRoutes from '../Routes/adminRoutes.js';
 import authRoutes from '../Routes/authRoutes.js';
 import { createOrder } from '../Controllers/adminControllers.js';
 import trackingRoutes from '../Routes/trackingRoutes.js';
+import Rider from '../models/rider.js';
 import {
     createTrackingOrder,
     acceptOrder,
@@ -41,12 +42,32 @@ const emitOnlineRidersUpdate = () => {
     io.to('admins').emit('online_riders_update', payload);
 };
 
+const syncRiderOnlineState = async (riderId, isOnline) => {
+    const normalizedRiderId = String(riderId || '').trim();
+    if (!normalizedRiderId) return;
+    try {
+        await Rider.findByIdAndUpdate(
+            normalizedRiderId,
+            {
+                isOnline,
+                isAvailable: isOnline,
+                ...(isOnline ? { lastOnlineAt: new Date() } : {})
+            },
+            { new: false }
+        );
+        io.emit('rider_status_update', { riderId: normalizedRiderId, isOnline });
+    } catch (error) {
+        // Avoid breaking socket flow when persistence fails.
+    }
+};
+
 const addRiderSocket = (riderId, socketId) => {
     if (!riderSocketMap.has(riderId)) {
         riderSocketMap.set(riderId, new Set());
     }
     riderSocketMap.get(riderId).add(socketId);
     emitOnlineRidersUpdate();
+    void syncRiderOnlineState(riderId, true);
 };
 
 const removeRiderSocket = (riderId, socketId) => {
@@ -55,6 +76,7 @@ const removeRiderSocket = (riderId, socketId) => {
     sockets.delete(socketId);
     if (sockets.size === 0) {
         riderSocketMap.delete(riderId);
+        void syncRiderOnlineState(riderId, false);
     }
     emitOnlineRidersUpdate();
 };
@@ -79,6 +101,17 @@ const getSocketRiderIdFromToken = (socket) => {
         return riderId;
     } catch (error) {
         return null;
+    }
+};
+
+const resetAllRidersOffline = async () => {
+    try {
+        await Rider.updateMany(
+            {},
+            { $set: { isOnline: false, isAvailable: false } }
+        );
+    } catch (error) {
+        console.error('Failed to reset rider online state on startup:', error.message);
     }
 };
 // Initialize Socket.IO for real-time communication
@@ -123,12 +156,10 @@ io.on('connection', (socket) => {
 
     socket.on('register_rider', (payload = {}) => {
         const riderIdFromToken = getSocketRiderIdFromToken(socket);
+        if (!riderIdFromToken) return;
         const payloadRiderId = String(payload.riderId || '').trim();
-
-        // Prefer token identity; only allow payload fallback for older clients.
-        const riderId = riderIdFromToken || payloadRiderId;
-        if (!riderId) return;
-        if (riderIdFromToken && payloadRiderId && riderIdFromToken !== payloadRiderId) return;
+        if (payloadRiderId && payloadRiderId !== riderIdFromToken) return;
+        const riderId = riderIdFromToken;
 
         // Prevent stale duplicate mapping if this socket was previously linked to another rider id.
         if (socket.data?.riderId && socket.data.riderId !== riderId) {
@@ -238,6 +269,16 @@ app.get('/riderDashboard', (req, res) => {
     res.sendFile(path.resolve(__dirname, '../riderDashboard.html'));
 });
 
+app.get('/rider', (req, res) => {
+    res.type('text/html; charset=utf-8');
+    res.sendFile(path.resolve(__dirname, '../riderDashboard.html'));
+});
+
+app.get('/riderdashboard', (req, res) => {
+    res.type('text/html; charset=utf-8');
+    res.sendFile(path.resolve(__dirname, '../riderDashboard.html'));
+});
+
 app.get('/admin', (req, res) => {
     const adminPath = path.resolve(__dirname, '../admin.html');
     if (fs.existsSync(adminPath)) {
@@ -301,6 +342,7 @@ const startServer = async () => {
     try {
         // 1. Connect to the database first
         await connectDB();
+        await resetAllRidersOffline();
 
         // 2. Only start the server if the DB connection is successful
         const PORT = process.env.PORT || 3000;
@@ -321,5 +363,4 @@ const startServer = async () => {
     }
 };
 
-startServer();
-
+startServer(); 

@@ -18,7 +18,7 @@
     <div id="admin-dashboard">
         <div style="border: 1px solid #ccc; padding: 15px; margin-bottom: 20px; background: #f9f9f9;">
             <h3>Place New Order</h3>
-            <input id="orderPickup" placeholder="Pickup Location" style="margin: 5px 0; padding: 5px; width: 200px;">
+            <input id="orderPickup" value="Teas'n'Trees" placeholder="Pickup Location" style="margin: 5px 0; padding: 5px; width: 200px;" readonly>
             <input id="orderDrop" placeholder="Drop Location" style="margin: 5px 0; padding: 5px; width: 200px;">
             <input id="orderItems" placeholder="Items (e.g. Tea)" style="margin: 5px 0; padding: 5px; width: 200px;">
             <input id="orderAmount" type="number" placeholder="Amount"
@@ -47,7 +47,7 @@
         <div id="adminTrackingPanel" style="margin-top: 12px; border: 1px solid #ddd; border-radius: 8px; background: #f8fafc; padding: 12px;">
             <h3 style="margin: 0 0 8px;">Live Delivery Tracking</h3>
             <div style="font-size: 13px; color: #475569; margin-bottom: 8px;">
-                Restaurant fixed to Teas n Trees (16.309174, 80.430949)
+                Restaurant fixed to Teas n Trees (16.3090654, 80.4309655)
             </div>
             <div style="display:flex; gap:8px; flex-wrap: wrap; align-items: end; margin-bottom: 8px;">
                 <div>
@@ -101,10 +101,11 @@
         const pendingRiderUpdates = new Map();
         const REGION_GRID_SIZE_DEG = 0.1;
         const subscribedRegions = new Set();
+        let hasLiveOnlineSnapshot = false;
         const TEAS_N_TREES_LOCATION = {
             name: 'Teas n Trees',
-            lat: 16.309174,
-            lng: 80.430949,
+            lat: 16.3090654,
+            lng: 80.4309655,
             address: 'Guntur'
         };
 
@@ -172,6 +173,7 @@
         socket.on('online_riders_update', (payload = {}) => {
             const ids = Array.isArray(payload.onlineRiderIds) ? payload.onlineRiderIds : [];
             liveOnlineRiderIds = new Set(ids.map((id) => String(id)));
+            hasLiveOnlineSnapshot = true;
             scheduleRidersReload();
         });
 
@@ -395,7 +397,7 @@
 
         function isRiderLiveOnline(rider) {
             const riderId = getRiderId(rider);
-            if (liveOnlineRiderIds.size > 0 && riderId) {
+            if (hasLiveOnlineSnapshot && riderId) {
                 return liveOnlineRiderIds.has(riderId) && Boolean(rider?.isOnline);
             }
             return Boolean(rider?.isOnline);
@@ -487,29 +489,41 @@
         async function loadAllRidersMapData() {
             try {
                 const viewport = getViewportBounds();
-                const query = new URLSearchParams({
+                const mapQuery = new URLSearchParams({
                     onlineOnly: 'true',
                     limit: '2000'
                 });
                 if (viewport) {
-                    query.set('minLat', String(viewport.minLat));
-                    query.set('maxLat', String(viewport.maxLat));
-                    query.set('minLng', String(viewport.minLng));
-                    query.set('maxLng', String(viewport.maxLng));
+                    mapQuery.set('minLat', String(viewport.minLat));
+                    mapQuery.set('maxLat', String(viewport.maxLat));
+                    mapQuery.set('minLng', String(viewport.minLng));
+                    mapQuery.set('maxLng', String(viewport.maxLng));
                 }
 
-                const response = await fetch(`/api/admin/riders?${query.toString()}`, {
-                    credentials: 'include'
+                const statsQuery = new URLSearchParams({
+                    limit: '5000'
                 });
-                const data = await response.json();
-                if (!response.ok) return;
 
-                const allRiders = (data.riders || []).filter((rider, idx, arr) => {
+                const [mapResponse, statsResponse] = await Promise.all([
+                    fetch(`/api/admin/riders?${mapQuery.toString()}`, { credentials: 'include' }),
+                    fetch(`/api/admin/riders?${statsQuery.toString()}`, { credentials: 'include' })
+                ]);
+
+                const [mapData, statsData] = await Promise.all([
+                    mapResponse.json(),
+                    statsResponse.json()
+                ]);
+                if (!mapResponse.ok || !statsResponse.ok) return;
+
+                const dedupeRiders = (riders = []) => riders.filter((rider, idx, arr) => {
                     const currentId = String(rider?._id || rider?.id || '');
                     if (!currentId) return true;
                     return arr.findIndex((x) => String(x?._id || x?.id || '') === currentId) === idx;
                 });
-                const onlineRiders = allRiders.filter((r) => isRiderLiveOnline(r));
+
+                const allRiders = dedupeRiders(statsData.riders || []);
+                const mapRiders = dedupeRiders(mapData.riders || []);
+                const onlineRiders = mapRiders.filter((r) => isRiderLiveOnline(r));
                 refreshRiderMapCounts(allRiders);
 
                 const nextIds = new Set(onlineRiders.map((r) => getRiderId(r)));
@@ -551,10 +565,15 @@
         }
 
         async function placeOrder(p, d, i, a) {
-            const pickup = p || document.getElementById('orderPickup').value;
+            const pickup = p || document.getElementById('orderPickup').value || "Teas'n'Trees";
             const drop = d || document.getElementById('orderDrop').value;
             const items = i || document.getElementById('orderItems').value;
             const amount = a || document.getElementById('orderAmount').value;
+            const dropText = String(drop || '').trim();
+            const coordMatch = dropText.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+            const parsedDropCoordinates = coordMatch
+                ? { latitude: Number(coordMatch[1]), longitude: Number(coordMatch[2]) }
+                : null;
 
             if (!pickup || !drop || !items || !amount) {
                 alert("Please fill all fields or use a Quick Order button");
@@ -565,17 +584,30 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: JSON.stringify({ pickup, drop, items, amount })
+                body: JSON.stringify({
+                    pickup,
+                    drop,
+                    items,
+                    amount,
+                    ...(parsedDropCoordinates ? { dropCoordinates: parsedDropCoordinates } : {})
+                })
             });
 
             if (response.ok) {
                 document.getElementById('adminMessage').innerHTML = `<div style="color: green; margin-top: 10px;">Order Placed: ${items} to ${drop}</div>`;
             } else {
-                document.getElementById('adminMessage').innerHTML = `<div style="color: red; margin-top: 10px;">Failed to place order</div>`;
+                let message = 'Failed to place order';
+                try {
+                    const errorData = await response.json();
+                    if (errorData?.message) message = errorData.message;
+                } catch (error) {
+                    // Keep default message when parsing fails.
+                }
+                document.getElementById('adminMessage').innerHTML = `<div style="color: red; margin-top: 10px;">${message}</div>`;
             }
         }
 
-        const TRACKING_RESTAURANT_LOCATION = { lat: 16.309174, lng: 80.430949 };
+        const TRACKING_RESTAURANT_LOCATION = { lat: 16.3090654, lng: 80.4309655 };
         const trackingState = {
             map: null,
             routeLayer: null,
@@ -843,3 +875,4 @@
 </body>
 
 </html>
+

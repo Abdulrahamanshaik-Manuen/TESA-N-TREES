@@ -859,8 +859,8 @@
                     </div>
                     <div id="routeInfoPanel" class="route-panel">
                         <h4>📦 Active Route Summary</h4>
-                        <p><strong>Pickup:</strong> <span id="routePickup">...</span></p>
-                        <p><strong>Delivery:</strong> <span id="routeDelivery">...</span></p>
+                        <p><strong>Restaurant:</strong> <span id="routePickup">...</span></p>
+                        <p><strong>Customer:</strong> <span id="routeDelivery">...</span></p>
                         <div class="route-meta-grid">
                             <div class="route-meta-item"><strong>ETA:</strong> <span id="routeEta">-</span></div>
                             <div class="route-meta-item"><strong>Distance Left:</strong> <span id="routeDistance">-</span></div>
@@ -1078,7 +1078,8 @@
             persistRiderToken(currentToken);
         }
         let map = null;
-        let marker = null;
+        let mapInitPromise = null;
+        let riderMarker = null;
         let locationWatchId = null;
         let riderSocket = null;
         let incomingOrderPayload = null;
@@ -1100,6 +1101,7 @@
         let trackedOrderProgressLayer = null;
         let trackedOrderPickupMarker = null;
         let trackedOrderDropMarker = null;
+        let trackedOrderRenderSeq = 0;
         let lastTrackingEtaAt = 0;
         let lastTrackingEtaText = '-';
         let lastTrackingDistanceText = '-';
@@ -1205,11 +1207,13 @@
                     loadOrders();
                     break;
                 case 'maps':
-                    setTimeout(() => {
-                        initMap();
+                    setTimeout(async () => {
+                        await initMap();
                         if (map) {
                             map.invalidateSize();
-                            if (currentRiderPoint) {
+                            if (trackedOrderId && ordersIndex[trackedOrderId]) {
+                                await renderTrackedOrderMap(ordersIndex[trackedOrderId], true);
+                            } else if (currentRiderPoint) {
                                 map.setView([currentRiderPoint.lat, currentRiderPoint.lng], LIVE_MAP_FOCUS_ZOOM);
                             }
                         }
@@ -1305,9 +1309,17 @@
             document.getElementById('todayOrders').textContent = stats.todayOrders || 0;
         }
 
+        function renderMessage(container, className, text) {
+            if (!container) return;
+            const message = document.createElement('div');
+            message.className = className;
+            message.textContent = text;
+            container.replaceChildren(message);
+        }
+
         async function loadOrders() {
             const content = document.getElementById('ordersContent');
-            content.innerHTML = '<div class="loading">Loading orders...</div>';
+            renderMessage(content, 'loading', 'Loading orders...');
 
             try {
                 const response = await authFetch('/api/rider/orders');
@@ -1323,8 +1335,8 @@
                     if (trackedOrderId && map) {
                         const trackedOrder = orders.find((order) => String(order._id) === String(trackedOrderId));
                         if (trackedOrder) {
-                            document.getElementById('routePickup').textContent = trackedOrder.pickupAddress || trackedOrder.pickupLocation || 'N/A';
-                            document.getElementById('routeDelivery').textContent = trackedOrder.deliveryAddress || trackedOrder.deliveryLocation || trackedOrder.dropLocation || 'N/A';
+                            document.getElementById('routePickup').textContent = getRestaurantAddress(trackedOrder);
+                            document.getElementById('routeDelivery').textContent = getCustomerAddress(trackedOrder);
                             await renderTrackedOrderMap(trackedOrder, false);
                         } else {
                             trackedOrderId = null;
@@ -1338,75 +1350,113 @@
                     }
                 }
             } catch (error) {
-                content.innerHTML = '<div class="message error">Error loading orders</div>';
+                renderMessage(content, 'message error', 'Error loading orders');
             }
         }
 
         function displayOrders(orders) {
+            const ordersContent = document.getElementById('ordersContent');
             if (orders.length === 0) {
-                document.getElementById('ordersContent').innerHTML = '<p>No orders found.</p>';
+                const emptyState = document.createElement('p');
+                emptyState.textContent = 'No orders found.';
+                ordersContent.replaceChildren(emptyState);
                 return;
             }
             ordersIndex = {};
 
-            let html = `
-                <div class="table-responsive">
-                <table class="orders-table">
-                    <thead>
-                        <tr>
-                            <th>Order ID</th>
-                            <th>Customer</th>
-                            <th>Pickup Location</th>
-                            <th>Delivery Location</th>
-                            <th>Status</th>
-                            <th>Earnings</th>
-                            <th>Date</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-            `;
+            const wrapper = document.createElement('div');
+            wrapper.className = 'table-responsive';
+            const table = document.createElement('table');
+            table.className = 'orders-table';
+            const thead = document.createElement('thead');
+            const headRow = document.createElement('tr');
+            ['Order ID', 'Customer', 'Pickup Location', 'Delivery Location', 'Status', 'Earnings', 'Date', 'Actions'].forEach((header) => {
+                const th = document.createElement('th');
+                th.textContent = header;
+                headRow.appendChild(th);
+            });
+            thead.appendChild(headRow);
+            table.appendChild(thead);
+            const tbody = document.createElement('tbody');
 
             orders.forEach(order => {
                 ordersIndex[order._id] = order;
                 const normalizedStatus = String(order.status || '').toLowerCase();
                 const statusClass = 'status-' + order.status.toLowerCase().replace(' ', '-');
                 const statusMeta = getOrderStatusMeta(normalizedStatus);
-
-                let actionButtons = '';
                 const pickup = order.pickupAddress || order.pickupLocation || 'N/A';
                 const delivery = order.deliveryAddress || order.deliveryLocation || order.dropLocation || 'N/A';
 
-                if (!['delivered', 'cancelled'].includes(normalizedStatus)) {
-                    actionButtons += `<button class="btn btn-primary btn-sm" onclick="viewRouteById('${order._id}')">Route</button>`;
+                const row = document.createElement('tr');
 
+                const orderIdCell = document.createElement('td');
+                orderIdCell.textContent = `#${String(order._id || '').slice(-6)}`;
+                row.appendChild(orderIdCell);
+
+                const customerCell = document.createElement('td');
+                customerCell.textContent = order.customerName || 'Customer';
+                row.appendChild(customerCell);
+
+                const pickupCell = document.createElement('td');
+                pickupCell.textContent = pickup;
+                row.appendChild(pickupCell);
+
+                const deliveryCell = document.createElement('td');
+                deliveryCell.textContent = delivery;
+                row.appendChild(deliveryCell);
+
+                const statusCell = document.createElement('td');
+                const statusSpan = document.createElement('span');
+                statusSpan.className = `order-status ${statusClass}`;
+                statusSpan.textContent = `${statusMeta.icon} ${statusMeta.label}`;
+                statusCell.appendChild(statusSpan);
+                row.appendChild(statusCell);
+
+                const earningsCell = document.createElement('td');
+                earningsCell.textContent = `₹${order.earnings || 50}`;
+                row.appendChild(earningsCell);
+
+                const dateCell = document.createElement('td');
+                dateCell.textContent = new Date(order.createdAt).toLocaleDateString();
+                row.appendChild(dateCell);
+
+                const actionsCell = document.createElement('td');
+                if (!['delivered', 'cancelled'].includes(normalizedStatus)) {
+                    const routeBtn = document.createElement('button');
+                    routeBtn.className = 'btn btn-primary btn-sm';
+                    routeBtn.textContent = 'Route';
+                    routeBtn.addEventListener('click', () => viewRouteById(order._id));
+                    actionsCell.appendChild(routeBtn);
+
+                    let actionConfig = null;
                     if (normalizedStatus === 'accepted') {
-                        actionButtons += `<button class="btn btn-success btn-sm" onclick="pickUpOrderAction('${order._id}')">Mark Picked Up</button>`;
+                        actionConfig = { label: 'Mark Picked Up', handler: pickUpOrderAction };
                     } else if (normalizedStatus === 'picked_up') {
-                        actionButtons += `<button class="btn btn-success btn-sm" onclick="startDeliveryAction('${order._id}')">Start Delivery</button>`;
+                        actionConfig = { label: 'Start Delivery', handler: startDeliveryAction };
                     } else if (normalizedStatus === 'on_the_way') {
-                        actionButtons += `<button class="btn btn-success btn-sm" onclick="completeDeliveryAction('${order._id}')">Complete Delivery</button>`;
+                        actionConfig = { label: 'Complete Delivery', handler: completeDeliveryAction };
+                    }
+                    if (actionConfig) {
+                        const actionBtn = document.createElement('button');
+                        actionBtn.className = 'btn btn-success btn-sm';
+                        actionBtn.textContent = actionConfig.label;
+                        actionBtn.addEventListener('click', () => actionConfig.handler(order._id));
+                        actionsCell.appendChild(actionBtn);
                     }
                 } else {
-                    actionButtons = '<span style="color:#999; font-size:0.8rem;">Completed</span>';
+                    const completedLabel = document.createElement('span');
+                    completedLabel.style.color = '#999';
+                    completedLabel.style.fontSize = '0.8rem';
+                    completedLabel.textContent = 'Completed';
+                    actionsCell.appendChild(completedLabel);
                 }
-
-                html += `
-                    <tr>
-                        <td>#${order._id.slice(-6)}</td>
-                        <td>${order.customerName || 'Customer'}</td>
-                        <td>${order.pickupAddress || order.pickupLocation || 'N/A'}</td>
-                        <td>${order.deliveryAddress || order.deliveryLocation || order.dropLocation || 'N/A'}</td>
-                        <td><span class="order-status ${statusClass}">${statusMeta.icon} ${statusMeta.label}</span></td>
-                        <td>₹${order.earnings || 50}</td>
-                        <td>${new Date(order.createdAt).toLocaleDateString()}</td>
-                        <td>${actionButtons}</td>
-                    </tr>
-                `;
+                row.appendChild(actionsCell);
+                tbody.appendChild(row);
             });
 
-            html += '</tbody></table></div>';
-            document.getElementById('ordersContent').innerHTML = html;
+            table.appendChild(tbody);
+            wrapper.appendChild(table);
+            ordersContent.replaceChildren(wrapper);
         }
 
         async function pickUpOrderAction(orderId) {
@@ -1477,13 +1527,13 @@
             switchSection('maps');
             const panel = document.getElementById('routeInfoPanel');
             panel.style.display = 'block';
-            const pickup = order.pickupAddress || order.pickupLocation || 'N/A';
-            const delivery = order.deliveryAddress || order.deliveryLocation || order.dropLocation || 'N/A';
+            const pickup = getRestaurantAddress(order);
+            const delivery = getCustomerAddress(order);
             document.getElementById('routePickup').textContent = pickup;
             document.getElementById('routeDelivery').textContent = delivery;
             trackedOrderId = order._id;
-            trackedOrderPickupPoint = parseLatLng(order.pickupCoordinates) || await geocodeAddress(pickup);
-            trackedOrderDropPoint = parseLatLng(order.dropCoordinates) || await geocodeAddress(delivery);
+            trackedOrderPickupPoint = await resolveOrderPoint(order, 'pickup', pickup);
+            trackedOrderDropPoint = await resolveOrderPoint(order, 'drop', delivery);
             await renderTrackedOrderMap(order, true);
             document.getElementById('maps').scrollIntoView({ behavior: 'smooth' });
         }
@@ -1546,25 +1596,39 @@
             }
         }
 
+        function fitMapToLayers(layers = [], options = {}) {
+            if (!map) return;
+            const validLayers = Array.isArray(layers) ? layers.filter(Boolean) : [];
+            if (validLayers.length === 0) return;
+            const bounds = L.featureGroup(validLayers).getBounds();
+            if (!bounds || !bounds.isValid()) return;
+            map.fitBounds(bounds, {
+                padding: options.padding || [36, 36],
+                maxZoom: Number.isFinite(options.maxZoom) ? options.maxZoom : 17
+            });
+        }
+
         async function renderTrackedOrderMap(order = null, fitView = false) {
             if (!map || !order) return;
 
+            const renderSeq = ++trackedOrderRenderSeq;
             clearTrackedOrderLayers();
             if (trackedOrderPickupPoint) {
                 trackedOrderPickupMarker = L.marker(
                     [trackedOrderPickupPoint.lat, trackedOrderPickupPoint.lng],
                     { icon: createPinIcon('#dc2626') }
-                ).addTo(map).bindPopup('Pickup Location');
+                ).addTo(map).bindPopup('Restaurant Location');
             }
             if (trackedOrderDropPoint) {
                 trackedOrderDropMarker = L.marker(
                     [trackedOrderDropPoint.lat, trackedOrderDropPoint.lng],
                     { icon: createPinIcon('#b91c1c') }
-                ).addTo(map).bindPopup('Delivery Location');
+                ).addTo(map).bindPopup('Customer Location');
             }
 
             if (trackedOrderPickupPoint && trackedOrderDropPoint) {
                 const roadRoute = await fetchRoadRoute(trackedOrderPickupPoint, trackedOrderDropPoint);
+                if (renderSeq !== trackedOrderRenderSeq) return;
                 if (roadRoute?.geometry?.coordinates) {
                     const latLngs = roadRoute.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
                     trackedOrderRouteLayer = L.polyline(latLngs, {
@@ -1587,6 +1651,7 @@
 
             if (currentRiderPoint && nextStop) {
                 const progressRoute = await fetchRoadRoute(currentRiderPoint, nextStop);
+                if (renderSeq !== trackedOrderRenderSeq) return;
                 if (progressRoute?.geometry?.coordinates) {
                     const progressLatLngs = progressRoute.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
                     trackedOrderProgressLayer = L.polyline(progressLatLngs, {
@@ -1622,10 +1687,7 @@
                 if (trackedOrderProgressLayer) layers.push(trackedOrderProgressLayer);
                 if (trackedOrderPickupMarker) layers.push(trackedOrderPickupMarker);
                 if (trackedOrderDropMarker) layers.push(trackedOrderDropMarker);
-                if (layers.length > 0) {
-                    const group = L.featureGroup(layers);
-                    map.fitBounds(group.getBounds(), { padding: [36, 36] });
-                }
+                fitMapToLayers(layers, { padding: [36, 36], maxZoom: 17 });
             }
         }
 
@@ -1650,22 +1712,51 @@
 
             // Display transactions
             const transactions = earnings.transactions || [];
-            let html = '<div class="loading">No transactions found.</div>';
+            const transactionsContent = document.getElementById('transactionsContent');
 
-            if (transactions.length > 0) {
-                html = '<div class="table-responsive"><table class="orders-table"><thead><tr><th>Date</th><th>Description</th><th>Amount</th><th>Status</th></tr></thead><tbody>';
-                transactions.forEach(tx => {
-                    html += `<tr>
-                        <td>${new Date(tx.date).toLocaleDateString()}</td>
-                        <td>${tx.description}</td>
-                        <td>₹${tx.amount}</td>
-                        <td>${tx.status}</td>
-                    </tr>`;
-                });
-                html += '</tbody></table></div>';
+            if (transactions.length === 0) {
+                renderMessage(transactionsContent, 'loading', 'No transactions found.');
+                return;
             }
 
-            document.getElementById('transactionsContent').innerHTML = html;
+            const wrapper = document.createElement('div');
+            wrapper.className = 'table-responsive';
+            const table = document.createElement('table');
+            table.className = 'orders-table';
+            const thead = document.createElement('thead');
+            const headRow = document.createElement('tr');
+            ['Date', 'Description', 'Amount', 'Status'].forEach((header) => {
+                const th = document.createElement('th');
+                th.textContent = header;
+                headRow.appendChild(th);
+            });
+            thead.appendChild(headRow);
+            table.appendChild(thead);
+
+            const tbody = document.createElement('tbody');
+            transactions.forEach(tx => {
+                const row = document.createElement('tr');
+                const dateCell = document.createElement('td');
+                dateCell.textContent = new Date(tx.date).toLocaleDateString();
+                row.appendChild(dateCell);
+
+                const descCell = document.createElement('td');
+                descCell.textContent = tx.description || '';
+                row.appendChild(descCell);
+
+                const amountCell = document.createElement('td');
+                amountCell.textContent = `₹${tx.amount ?? ''}`;
+                row.appendChild(amountCell);
+
+                const statusCell = document.createElement('td');
+                statusCell.textContent = tx.status || '';
+                row.appendChild(statusCell);
+                tbody.appendChild(row);
+            });
+
+            table.appendChild(tbody);
+            wrapper.appendChild(table);
+            transactionsContent.replaceChildren(wrapper);
         }
 
         async function loadDocuments() {
@@ -1677,25 +1768,54 @@
                     displayDocuments(data.documents, data.rider);
                 }
             } catch (error) {
-                document.getElementById('documentsContent').innerHTML = '<div class="message error">Error loading documents</div>';
+                renderMessage(document.getElementById('documentsContent'), 'message error', 'Error loading documents');
             }
         }
 
         function displayDocuments(documents, rider) {
-            let html = '<div style="margin-bottom: 30px;">';
-            html += '<h3>Rider Information</h3>';
-            html += '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin-bottom: 30px;">';
-            html += `<div><strong>Name:</strong> ${rider.name}</div>`;
-            html += `<div><strong>Phone:</strong> ${rider.phone}</div>`;
-            html += `<div><strong>Email:</strong> ${rider.email || 'Not provided'}</div>`;
-            html += `<div><strong>Location:</strong> ${rider.Location}</div>`;
-            html += `<div><strong>Vehicle Type:</strong> ${rider.vehicleType}</div>`;
-            html += `<div><strong>Join Date:</strong> ${new Date(rider.createdAt).toLocaleDateString('en-IN')}</div>`;
-            html += `<div><strong>Total Deliveries:</strong> ${rider.totalDeliveries}</div>`;
-            html += '</div></div>';
+            const documentsContent = document.getElementById('documentsContent');
+            const fragment = document.createDocumentFragment();
 
-            html += '<h3>Uploaded Documents</h3>';
-            html += '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 20px;">';
+            const infoSection = document.createElement('div');
+            infoSection.style.marginBottom = '30px';
+            const infoHeading = document.createElement('h3');
+            infoHeading.textContent = 'Rider Information';
+            infoSection.appendChild(infoHeading);
+
+            const infoGrid = document.createElement('div');
+            infoGrid.style.display = 'grid';
+            infoGrid.style.gridTemplateColumns = 'repeat(auto-fit, minmax(200px, 1fr))';
+            infoGrid.style.gap = '15px';
+            infoGrid.style.marginBottom = '30px';
+
+            const infoFields = [
+                { label: 'Name', value: rider.name },
+                { label: 'Phone', value: rider.phone },
+                { label: 'Email', value: rider.email || 'Not provided' },
+                { label: 'Location', value: rider.Location },
+                { label: 'Vehicle Type', value: rider.vehicleType },
+                { label: 'Join Date', value: new Date(rider.createdAt).toLocaleDateString('en-IN') },
+                { label: 'Total Deliveries', value: rider.totalDeliveries }
+            ];
+            infoFields.forEach(({ label, value }) => {
+                const item = document.createElement('div');
+                const strong = document.createElement('strong');
+                strong.textContent = `${label}:`;
+                item.appendChild(strong);
+                item.appendChild(document.createTextNode(` ${value ?? ''}`));
+                infoGrid.appendChild(item);
+            });
+            infoSection.appendChild(infoGrid);
+            fragment.appendChild(infoSection);
+
+            const docsHeading = document.createElement('h3');
+            docsHeading.textContent = 'Uploaded Documents';
+            fragment.appendChild(docsHeading);
+
+            const docsGrid = document.createElement('div');
+            docsGrid.style.display = 'grid';
+            docsGrid.style.gridTemplateColumns = 'repeat(auto-fit, minmax(250px, 1fr))';
+            docsGrid.style.gap = '20px';
 
             const docTypes = [
                 { key: 'selfiePhoto', label: 'Selfie with ID', number: null },
@@ -1710,20 +1830,52 @@
                 const imageUrl = uploaded && /^https?:\/\//i.test(uploaded)
                     ? uploaded
                     : `/api/rider/documents/${doc.key}/${rider.id}`;
-                html += `
-                    <div style="border: 1px solid #ddd; border-radius: 8px; padding: 15px; text-align: center; background: ${uploaded ? '#f8fff8' : '#fff8f8'};">
-                        <h4 style="margin-bottom:10px;">${doc.label}</h4>
-                        ${uploaded ?
-                        '<span style="color: var(--success); font-weight: bold;">✓ Uploaded</span>' :
-                        '<span style="color: var(--danger); font-weight: bold;">✗ Not Uploaded</span>'}
-                        ${uploaded ? `<br><img data-protected-src="${imageUrl}" alt="${doc.label}" style="max-width: 100%; max-height: 150px; margin-top: 10px; border-radius: 4px; object-fit: contain;">` : ''}
-                        ${doc.number && documents[doc.number] ? `<br><small><strong>${doc.label} Number:</strong> ${documents[doc.number]}</small>` : ''}
-                    </div>
-                `;
+                const card = document.createElement('div');
+                card.style.border = '1px solid #ddd';
+                card.style.borderRadius = '8px';
+                card.style.padding = '15px';
+                card.style.textAlign = 'center';
+                card.style.background = uploaded ? '#f8fff8' : '#fff8f8';
+
+                const heading = document.createElement('h4');
+                heading.style.marginBottom = '10px';
+                heading.textContent = doc.label;
+                card.appendChild(heading);
+
+                const status = document.createElement('span');
+                status.style.color = uploaded ? 'var(--success)' : 'var(--danger)';
+                status.style.fontWeight = 'bold';
+                status.textContent = uploaded ? '✓ Uploaded' : '✗ Not Uploaded';
+                card.appendChild(status);
+
+                if (uploaded) {
+                    card.appendChild(document.createElement('br'));
+                    const img = document.createElement('img');
+                    img.setAttribute('data-protected-src', imageUrl);
+                    img.alt = doc.label;
+                    img.style.maxWidth = '100%';
+                    img.style.maxHeight = '150px';
+                    img.style.marginTop = '10px';
+                    img.style.borderRadius = '4px';
+                    img.style.objectFit = 'contain';
+                    card.appendChild(img);
+                }
+
+                if (doc.number && documents[doc.number]) {
+                    card.appendChild(document.createElement('br'));
+                    const small = document.createElement('small');
+                    const strong = document.createElement('strong');
+                    strong.textContent = `${doc.label} Number:`;
+                    small.appendChild(strong);
+                    small.appendChild(document.createTextNode(` ${documents[doc.number]}`));
+                    card.appendChild(small);
+                }
+
+                docsGrid.appendChild(card);
             });
 
-            html += '</div>';
-            document.getElementById('documentsContent').innerHTML = html;
+            fragment.appendChild(docsGrid);
+            documentsContent.replaceChildren(fragment);
             loadProtectedImages();
 
             // Update status
@@ -1774,14 +1926,14 @@
                 const messageDiv = document.getElementById('settingsMessage');
 
                 if (response.ok) {
-                    messageDiv.innerHTML = '<div class="message success">Settings updated successfully!</div>';
+                    renderMessage(messageDiv, 'message success', 'Settings updated successfully!');
                     riderData = { ...riderData, ...data };
                     updateProfileUI();
                 } else {
-                    messageDiv.innerHTML = `<div class="message error">${result.message}</div>`;
+                    renderMessage(messageDiv, 'message error', result.message || 'Failed to update settings.');
                 }
             } catch (error) {
-                document.getElementById('settingsMessage').innerHTML = '<div class="message error">Network error. Please try again.</div>';
+                renderMessage(document.getElementById('settingsMessage'), 'message error', 'Network error. Please try again.');
             }
         }
 
@@ -1835,7 +1987,7 @@
             });
 
             if (formData.entries().next().done) {
-                document.getElementById('uploadMessage').innerHTML = '<div class="message error">Please select at least one document to upload.</div>';
+                renderMessage(document.getElementById('uploadMessage'), 'message error', 'Please select at least one document to upload.');
                 return;
             }
 
@@ -1849,14 +2001,14 @@
                 const messageDiv = document.getElementById('uploadMessage');
 
                 if (response.ok) {
-                    messageDiv.innerHTML = '<div class="message success">Documents uploaded successfully!</div>';
+                    renderMessage(messageDiv, 'message success', 'Documents uploaded successfully!');
                     // Reload documents to show updated status
                     loadDocuments();
                 } else {
-                    messageDiv.innerHTML = `<div class="message error">${result.message}</div>`;
+                    renderMessage(messageDiv, 'message error', result.message || 'Failed to upload documents.');
                 }
             } catch (error) {
-                document.getElementById('uploadMessage').innerHTML = '<div class="message error">Network error. Please try again.</div>';
+                renderMessage(document.getElementById('uploadMessage'), 'message error', 'Network error. Please try again.');
             }
         }
 
@@ -1892,7 +2044,12 @@
 
             const toast = document.createElement('div');
             toast.className = 'notify-toast';
-            toast.innerHTML = `<h4>${title}</h4><p>${message}</p>`;
+            const heading = document.createElement('h4');
+            heading.textContent = title;
+            const details = document.createElement('p');
+            details.textContent = message;
+            toast.appendChild(heading);
+            toast.appendChild(details);
             document.body.appendChild(toast);
             setTimeout(() => toast.remove(), 7000);
         }
@@ -1955,11 +2112,73 @@
         }
 
         function parseLatLng(coords = null) {
-            if (!coords || typeof coords !== 'object') return null;
-            const lat = Number(coords.latitude ?? coords.lat);
-            const lng = Number(coords.longitude ?? coords.lng ?? coords.lon);
-            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-            return { lat, lng };
+            if (!coords) return null;
+
+            if (Array.isArray(coords) && coords.length >= 2) {
+                const first = Number(coords[0]);
+                const second = Number(coords[1]);
+                if (!Number.isFinite(first) || !Number.isFinite(second)) return null;
+                if (Math.abs(first) <= 90 && Math.abs(second) <= 180) return { lat: first, lng: second };
+                if (Math.abs(second) <= 90 && Math.abs(first) <= 180) return { lat: second, lng: first };
+                return null;
+            }
+
+            if (typeof coords === 'string') {
+                const raw = coords.trim();
+                if (!raw) return null;
+                try {
+                    const parsed = JSON.parse(raw);
+                    return parseLatLng(parsed);
+                } catch (error) {
+                    const parts = raw.split(',').map((value) => Number(value.trim()));
+                    if (parts.length >= 2) return parseLatLng(parts);
+                }
+                return null;
+            }
+
+            if (typeof coords === 'object') {
+                if (Array.isArray(coords.coordinates)) {
+                    return parseLatLng(coords.coordinates);
+                }
+                const lat = Number(coords.latitude ?? coords.lat);
+                const lng = Number(coords.longitude ?? coords.lng ?? coords.lon);
+                if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+                return { lat, lng };
+            }
+
+            return null;
+        }
+
+        function getRestaurantAddress(order = {}) {
+            return order.restaurantAddress || order.pickupAddress || order.pickupLocation || order.restaurantLocation || 'N/A';
+        }
+
+        function getCustomerAddress(order = {}) {
+            return order.customerAddress || order.deliveryAddress || order.deliveryLocation || order.dropLocation || 'N/A';
+        }
+
+        async function resolveOrderPoint(order = {}, type = 'pickup', fallbackAddress = '') {
+            const coordinateCandidates = type === 'pickup'
+                ? [
+                    order.restaurantCoordinates,
+                    order.pickupCoordinates,
+                    order.restaurant?.coordinates,
+                    order.pickup?.coordinates
+                ]
+                : [
+                    order.customerCoordinates,
+                    order.deliveryCoordinates,
+                    order.dropCoordinates,
+                    order.customer?.coordinates,
+                    order.delivery?.coordinates
+                ];
+
+            for (const candidate of coordinateCandidates) {
+                const point = parseLatLng(candidate);
+                if (point) return point;
+            }
+
+            return geocodeAddress(fallbackAddress || '');
         }
 
         function getDistanceMeters(lat1, lng1, lat2, lng2) {
@@ -2322,10 +2541,10 @@
             const btn = document.getElementById('onlineStatusBtn');
             if (isOnline) {
                 btn.className = 'status-toggle-btn online';
-                btn.innerHTML = '🟢 Online';
+                btn.textContent = '🟢 Online';
             } else {
                 btn.className = 'status-toggle-btn offline';
-                btn.innerHTML = '🔴 Offline';
+                btn.textContent = '🔴 Offline';
             }
         }
 
@@ -2458,18 +2677,18 @@
                 popupHtml += `<br>Accuracy: ±${Math.round(accuracy)} m`;
             }
 
-            if (!marker) {
-                marker = L.marker([lat, lng], { icon: createRiderIcon() }).addTo(map);
+            if (!riderMarker) {
+                riderMarker = L.marker([lat, lng], { icon: createRiderIcon() }).addTo(map);
             } else {
-                marker.setLatLng([lat, lng]);
+                riderMarker.setLatLng([lat, lng]);
             }
-            marker.bindPopup(popupHtml);
+            riderMarker.bindPopup(popupHtml);
 
             if (focusMap) {
                 map.setView([lat, lng], zoomLevel);
             }
             if (forcePopup) {
-                marker.openPopup();
+                riderMarker.openPopup();
             }
 
             try {
@@ -2495,9 +2714,9 @@
                 console.error('Geocoding error:', error);
             }
 
-            if (marker) {
-                marker.bindPopup(popupHtml);
-                if (forcePopup) marker.openPopup();
+            if (riderMarker) {
+                riderMarker.bindPopup(popupHtml);
+                if (forcePopup) riderMarker.openPopup();
             }
 
             await sendRiderLocationUpdate(lat, lng, resolvedAddress);
@@ -2507,21 +2726,36 @@
         }
 
         async function initMap() {
-            if (!map) {
-                map = L.map('mapContainer');
+            if (map) {
+                setTimeout(() => map.invalidateSize(), 0);
+            } else if (!mapInitPromise) {
+                mapInitPromise = (async () => {
+                    map = L.map('mapContainer');
 
-                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                    attribution: '© OpenStreetMap contributors'
-                }).addTo(map);
+                    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                        attribution: '© OpenStreetMap contributors'
+                    }).addTo(map);
 
-                L.control.scale().addTo(map);
+                    L.control.scale().addTo(map);
 
-                const initialPoint = currentRiderPoint || getLastKnownLocation();
-                if (initialPoint) {
-                    map.setView([initialPoint.lat, initialPoint.lng], LIVE_MAP_FOCUS_ZOOM);
-                } else {
-                    map.setView([0, 0], 2);
+                    const initialPoint = currentRiderPoint || getLastKnownLocation();
+                    if (initialPoint) {
+                        map.setView([initialPoint.lat, initialPoint.lng], LIVE_MAP_FOCUS_ZOOM);
+                    } else {
+                        map.setView([0, 0], 2);
+                    }
+                    return map;
+                })();
+            }
+
+            if (!map && mapInitPromise) {
+                try {
+                    await mapInitPromise;
+                } finally {
+                    mapInitPromise = null;
                 }
+            } else {
+                mapInitPromise = null;
             }
 
             try {

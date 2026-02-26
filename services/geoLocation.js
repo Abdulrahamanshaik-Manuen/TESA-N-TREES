@@ -1,84 +1,112 @@
 import NodeGeocoder from "node-geocoder";
 
-// Provider
 const options = {
     provider: "openstreetmap",
-    httpAdapter: "https",
     headers: {
         "User-Agent": "TeasNTrees-Backend/1.0"
     }
 };
 
-// Create a geocoder instance
 const geocoder = NodeGeocoder(options);
+const GEO_TIMEOUT_MS = 7000;
+
+// Utility to sleep for OSM rate limit compliance (1 req/sec)
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const toFinite = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+};
+
+// Unified coordinate object structure: includes both key styles for compatibility
+const normalizeCoordinatePair = (latValue, lngValue) => {
+    const lat = toFinite(latValue);
+    const lng = toFinite(lngValue);
+    if (lat === null || lng === null) return null;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+    return { lat, lng, latitude: lat, longitude: lng };
+};
+
+const extractCoordinatesFromString = (value) => {
+    const text = String(value || '').trim();
+    if (!text) return null;
+    const match = text.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+    if (!match) return null;
+    return normalizeCoordinatePair(match[1], match[2]);
+};
+
+const buildAddressCandidates = (address) => {
+    const raw = String(address || '').trim().replace(/\s+/g, ' ');
+    if (!raw) return [];
+
+    const candidates = new Set([raw]);
+    const noLeadingNumber = raw.replace(/^[0-9\/\-]+\s+/, '').trim();
+
+    if (noLeadingNumber && noLeadingNumber !== raw) {
+        candidates.add(noLeadingNumber);
+    }
+
+    const hasRegionHint = /(guntur|andhra|ap|india)/i.test(raw);
+    if (!hasRegionHint) {
+        const suffix = "Guntur, Andhra Pradesh, India";
+        candidates.add(`${raw}, ${suffix}`);
+        if (noLeadingNumber && noLeadingNumber !== raw) {
+            candidates.add(`${noLeadingNumber}, ${suffix}`);
+        }
+    }
+
+    // If landmark is unclear/misspelled, progressively fallback to broader suffixes.
+    const segments = raw.split(',').map((part) => part.trim()).filter(Boolean);
+    if (segments.length > 1) {
+        for (let i = 1; i < segments.length; i += 1) {
+            const suffix = segments.slice(i).join(', ');
+            if (!suffix) continue;
+            candidates.add(suffix);
+            if (!/(andhra|india|ap)/i.test(suffix)) {
+                candidates.add(`${suffix}, Andhra Pradesh, India`);
+            }
+        }
+    } else if (!hasRegionHint) {
+        candidates.add('Guntur, Andhra Pradesh, India');
+    }
+
+    return Array.from(candidates).slice(0, 8);
+};
 
 /**
- * Function to get coordinates from an address
- * @param {string} address The address string
- * @returns {Promise<{latitude: number, longitude: number} | null>}
+ * Geocodes an address with built-in rate-limiting and retries
  */
 export const getCoordinates = async (address) => {
     try {
-        let res = await geocoder.geocode(address);
+        const directCoordinates = extractCoordinatesFromString(address);
+        if (directCoordinates) return directCoordinates;
 
-        // Fallback 1: Remove house numbers (e.g., "6/13 Brodipeta" -> "Brodipeta")
-        if (!res || res.length === 0) {
-            const cleanAddress = address.replace(/^[0-9\/\-]+\s+/, '');
-            if (cleanAddress && cleanAddress !== address) {
-                res = await geocoder.geocode(cleanAddress);
+        const candidates = buildAddressCandidates(address);
+
+        for (let i = 0; i < candidates.length; i++) {
+            // Respect OpenStreetMap's 1 req/sec policy if retrying
+            if (i > 0) await sleep(1100);
+
+            const results = await geocoder.geocode(candidates[i]);
+            if (results && results.length > 0) {
+                return normalizeCoordinatePair(results[0].latitude, results[0].longitude);
             }
         }
 
-        // Fallback 2: Try broader area if commas exist (e.g., "Lodge Center, Guntur" -> "Guntur")
-        if ((!res || res.length === 0) && address.includes(',')) {
-            const parts = address.split(',');
-            if (parts.length > 1) {
-                const broaderAddress = parts[parts.length - 1].trim(); // Try just the city
-                res = await geocoder.geocode(broaderAddress);
-            }
-        }
-
-        // Fallback 3: If still no result, try the last word (assuming it is the city/town)
-        if (!res || res.length === 0) {
-            const parts = address.trim().split(/\s+/);
-            if (parts.length > 1) {
-                const lastWord = parts[parts.length - 1];
-                if (lastWord.length > 3 && isNaN(lastWord)) {
-                    res = await geocoder.geocode(lastWord);
-                }
-            }
-        }
-
-        if (res && res.length > 0) {
-            return {
-                latitude: res[0].latitude,
-                longitude: res[0].longitude
-            };
-        } else {
-            return null;
-        }
-
+        return null;
     } catch (err) {
-        console.error("Geocoding error:", err);
+        console.error("Geocoding service error:", err.message);
         return null;
     }
 };
 
 /**
- * Function to get address from coordinates (Reverse Geocoding)
- * @param {number} latitude
- * @param {number} longitude
- * @returns {Promise<string | null>}
+ * Reverse Geocoding
  */
-export const getAddress = async (latitude, longitude) => {
+export const getAddress = async (lat, lng) => {
     try {
-        const res = await geocoder.reverse({ lat: Number(latitude), lon: Number(longitude) });
-
-        if (res && res.length > 0) {
-            return res[0].formattedAddress;
-        } else {
-            return null;
-        }
+        const res = await geocoder.reverse({ lat: Number(lat), lon: Number(lng) });
+        return res && res.length > 0 ? res[0].formattedAddress : null;
     } catch (err) {
         console.error("Reverse geocoding error:", err);
         return null;
@@ -86,10 +114,7 @@ export const getAddress = async (latitude, longitude) => {
 };
 
 /**
- * Function to get drivable route between two coordinates.
- * @param {{lat:number,lng:number}} startPoint
- * @param {{lat:number,lng:number}} endPoint
- * @returns {Promise<{distance:number,duration:number,geometry:object} | null>}
+ * Get road route via OSRM
  */
 export const getRoadRoute = async (startPoint, endPoint) => {
     const startLat = Number(startPoint?.lat);
@@ -97,44 +122,27 @@ export const getRoadRoute = async (startPoint, endPoint) => {
     const endLat = Number(endPoint?.lat);
     const endLng = Number(endPoint?.lng);
 
-    if (
-        !Number.isFinite(startLat) ||
-        !Number.isFinite(startLng) ||
-        !Number.isFinite(endLat) ||
-        !Number.isFinite(endLng)
-    ) {
+    if (![startLat, startLng, endLat, endLng].every(Number.isFinite)) {
         return null;
     }
 
-    const start = `${startLng},${startLat}`;
-    const end = `${endLng},${endLat}`;
-    const url = `https://router.project-osrm.org/route/v1/driving/${start};${end}?overview=full&geometries=geojson&alternatives=true&steps=false`;
+    const url = `https://router.project-osrm.org/route/v1/driving/${startLng},${startLat};${endLng},${endLat}?overview=full&geometries=geojson`;
 
     try {
         const response = await fetch(url);
-        if (!response.ok) return null;
-
         const data = await response.json();
-        if (!data || data.code !== 'Ok' || !Array.isArray(data.routes) || data.routes.length === 0) {
-            return null;
-        }
 
-        // Choose the shortest drivable route by distance among returned alternatives.
-        const route = data.routes.reduce((best, candidate) => {
-            const bestDistance = Number(best?.distance ?? Number.POSITIVE_INFINITY);
-            const candidateDistance = Number(candidate?.distance ?? Number.POSITIVE_INFINITY);
-            return candidateDistance < bestDistance ? candidate : best;
-        }, null);
-        if (!route?.geometry?.coordinates || !Array.isArray(route.geometry.coordinates)) {
-            return null;
-        }
+        if (data?.code !== 'Ok' || !data.routes?.length) return null;
+
+        const route = data.routes[0]; // OSRM usually returns best route first
 
         return {
-            distance: Number(route.distance || 0),
-            duration: Number(route.duration || 0),
+            distance: Number(route.distance || 0), // in meters
+            duration: Number(route.duration || 0), // in seconds
             geometry: route.geometry
         };
     } catch (error) {
+        console.error("Routing error:", error);
         return null;
     }
 };
