@@ -5,11 +5,13 @@ import User from '../models/customer.js';
 import jwtConfig from '../config/jwt.js';
 import { hashToken } from '../utils/tokenSession.js';
 
-const getTokenFromRequest = (req) => {
+const getBearerTokenFromRequest = (req) => {
     const authHeader = req.headers['authorization'];
     const bearerToken = authHeader && authHeader.split(' ')[1];
-    if (bearerToken) return bearerToken;
+    return bearerToken || null;
+};
 
+const getCookieTokenFromRequest = (req) => {
     const cookieHeader = req.headers.cookie || '';
     const tokenCookie = cookieHeader
         .split(';')
@@ -21,7 +23,10 @@ const getTokenFromRequest = (req) => {
 
 export const authenticateToken = async (req, res, next) => {
     try {
-        const token = getTokenFromRequest(req);
+        const isRiderRoute = String(req.baseUrl || '').toLowerCase().includes('/api/rider');
+        const token = isRiderRoute
+            ? getBearerTokenFromRequest(req)
+            : (getBearerTokenFromRequest(req) || getCookieTokenFromRequest(req));
 
         if (!token) {
             return res.status(401).json({ message: 'Access token required' });
@@ -86,7 +91,6 @@ export const requireAdmin = (req, res, next) => {
     if (req.user.role !== 'admin') return res.status(403).json({ message: 'Admin access required' });
     next();
 };
-
 
 
 

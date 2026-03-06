@@ -8,6 +8,15 @@ import jwt from 'jsonwebtoken';
 import jwtConfig from '../config/jwt.js';
 import { v2 as cloudinary } from 'cloudinary';
 import { addTokenSession } from '../utils/tokenSession.js';
+
+const setAuthCookie = (res, token) => {
+    res.cookie('token', token, {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        maxAge: 30 * 24 * 60 * 60 * 1000
+    });
+};
 import { getCoordinates, getAddress, getRoadRoute } from '../services/geoLocation.js';
 
 // Configure Cloudinary for image storage using environment variables
@@ -96,6 +105,39 @@ const toSimPoint = (value = {}) => {
     const lng = Number(value.lng ?? value.longitude);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
     return { lat, lng };
+};
+
+// Helper to broadcast online riders list to admins
+const broadcastOnlineRiders = async (io) => {
+    try {
+        const riders = await Rider.find({ isOnline: true })
+            .select('name phone Location direction currentLocation isOnline documents');
+
+        const formattedRiders = riders.map(r => ({
+            riderId: r._id,
+            name: r.name,
+            phone: r.phone,
+            Location: r.Location,
+            direction: r.direction,
+            isOnline: r.isOnline,
+            vehicleType: r.documents?.vehicleType || 'bike',
+            coordinates: r.currentLocation?.coordinates ? {
+                latitude: r.currentLocation.coordinates[1],
+                longitude: r.currentLocation.coordinates[0]
+            } : null
+        }));
+
+        const payload = {
+            onlineRiderIds: riders.map(r => String(r._id)),
+            onlineRidersCount: riders.length,
+            riders: formattedRiders,
+            updatedAt: new Date().toISOString()
+        };
+
+        io.to('admins').emit('online_riders_update', payload);
+    } catch (error) {
+        console.error('Error broadcasting online riders:', error);
+    }
 };
 
 /**
@@ -229,6 +271,8 @@ export const loginRider = async (req, res) => {
 
             // Clean up OTP
             await OTP.deleteOne({ _id: otpDoc._id });
+
+            // Login should not change online/offline state automatically.
         }
         else {
             return res.status(400).json({ message: "Phone and OTP required" });
@@ -245,6 +289,10 @@ export const loginRider = async (req, res) => {
         addTokenSession(rider, token, 1);
         await rider.save();
 
+        setAuthCookie(res, token);
+
+        // No online-state broadcast on login; status is explicit only.
+
         res.json({
             success: true,
             message: "Login successful",
@@ -256,7 +304,7 @@ export const loginRider = async (req, res) => {
                 email: rider.email,
                 Location: rider.Location,
                 direction: rider.direction,
-                isAvailable: rider.isAvailable,
+                isOnline: rider.isOnline,
                 verificationStatus: rider.verificationStatus,
                 vehicleType: rider.documents?.vehicleType || 'Not specified',
                 profilePhoto: getImageUrl(rider.profilePhoto, rider._id, 'profile'),
@@ -286,7 +334,7 @@ export const loginRider = async (req, res) => {
  */
 export const updateRiderProfile = async (req, res) => {
     try {
-        const { name, email, Location, direction, isAvailable } = req.body;
+        const { name, email, Location, direction } = req.body;
         const riderId = req.user.id;
 
         const updateData = {};
@@ -294,7 +342,6 @@ export const updateRiderProfile = async (req, res) => {
         if (email) updateData.email = email;
         if (Location) updateData.Location = Location;
         if (direction) updateData.direction = direction;
-        if (isAvailable !== undefined) updateData.isAvailable = isAvailable;
 
         const rider = await Rider.findByIdAndUpdate(riderId, updateData, { new: true }).select('-password -documents');
 
@@ -313,7 +360,7 @@ export const updateRiderProfile = async (req, res) => {
                 Location: rider.Location,
                 direction: rider.direction,
                 verificationStatus: rider.verificationStatus,
-                isAvailable: rider.isAvailable,
+                isOnline: rider.isOnline,
                 totalDeliveries: rider.totalDeliveries,
                 profilePhoto: rider.profilePhoto
             }
@@ -328,11 +375,11 @@ export const updateRiderProfile = async (req, res) => {
 // PUT /api/rider/availability
 // =========================
 /**
- * Toggles the rider's availability status (Online/Offline).
+ * Legacy endpoint kept for compatibility: toggles rider online status.
  */
 export const updateAvailability = async (req, res) => {
     try {
-        const { Location, direction, isAvailable } = req.body;
+        const { Location, direction, isOnline, status } = req.body;
 
         // Ensure we have the rider document (handle both req.rider and req.user.id cases)
         let rider = req.rider;
@@ -342,15 +389,14 @@ export const updateAvailability = async (req, res) => {
 
         if (!rider) return res.status(404).json({ message: "Rider not found" });
 
-        if (isAvailable !== undefined) {
-            rider.isAvailable = isAvailable;
+        if (typeof isOnline === 'boolean') {
+            rider.isOnline = isOnline;
+        } else if (typeof status === 'boolean') {
+            rider.isOnline = status;
         } else {
-            rider.isAvailable = !rider.isAvailable;
+            rider.isOnline = !rider.isOnline;
         }
-
-        if (rider.isAvailable) {
-            rider.lastOnlineAt = new Date();
-        }
+        rider.lastOnlineAt = rider.isOnline ? new Date() : null;
 
         // Update location and direction if provided (useful when going online)
         if (Location) rider.Location = Location;
@@ -358,10 +404,32 @@ export const updateAvailability = async (req, res) => {
 
         await rider.save();
 
+        // Emit status update to notify admin dashboard in real-time
+        if (req.io) {
+            req.io.emit('rider_status_update', { riderId: rider._id, isOnline: rider.isOnline });
+            await broadcastOnlineRiders(req.io);
+        }
+
+        // Emit location update to admins when rider becomes available
+        if (req.io && rider.isOnline && rider.currentLocation?.coordinates) {
+            req.io.to('admins').emit('rider_location_update', {
+                riderId: rider._id,
+                name: rider.name,
+                phone: rider.phone,
+                Location: rider.Location,
+                direction: rider.direction,
+                vehicleType: rider.documents?.vehicleType,
+                coordinates: {
+                    latitude: rider.currentLocation.coordinates[1],
+                    longitude: rider.currentLocation.coordinates[0]
+                }
+            });
+        }
+
         res.json({
             success: true,
-            message: rider.isAvailable ? "You are now Online" : "You are now Offline",
-            isAvailable: rider.isAvailable,
+            message: rider.isOnline ? "You are now Online" : "You are now Offline",
+            isOnline: rider.isOnline,
             Location: rider.Location,
             direction: rider.direction
         });
@@ -375,43 +443,80 @@ export const updateAvailability = async (req, res) => {
 // POST /api/rider/toggle-online
 // =========================
 /**
- * Explicitly sets the rider's online status.
+ * Explicitly sets the authenticated rider's online status.
+ * SECURITY: Only the authenticated rider can change their own status.
+ * This action requires a valid JWT token and verified rider account.
+ * No one else can change a rider's status without their authentication.
  * Emits a socket event to update the admin dashboard in real-time.
  */
 export const toggleOnlineStatus = async (req, res) => {
     try {
-        // Handle both req.rider and req.user.id cases
-        let riderId;
-        if (req.rider) {
-            riderId = req.rider._id;
-        } else if (req.user && req.user.id) {
-            riderId = req.user.id;
-        } else {
-            return res.status(401).json({ message: "Unauthorized" });
+        // ✅ AUTHENTICATION: Ensure only authenticated rider can access this endpoint
+        // req.rider is set by authenticateRider middleware after JWT verification
+        if (!req.rider) {
+            return res.status(401).json({ message: "Unauthorized: Not authenticated as a rider" });
         }
 
+        // ✅ AUTHORIZATION: Ensure rider can only change their own status
+        const authenticatedRiderId = String(req.rider._id);
+        const riderId = authenticatedRiderId;
+
         const { status } = req.body; // true / false
+        let normalizedStatus;
+        if (typeof status === 'boolean') {
+            normalizedStatus = status;
+        } else if (typeof status === 'string') {
+            const parsed = status.trim().toLowerCase();
+            if (parsed === 'true') normalizedStatus = true;
+            else if (parsed === 'false') normalizedStatus = false;
+        }
+
+        if (typeof normalizedStatus !== 'boolean') {
+            return res.status(400).json({ message: "status must be boolean true/false" });
+        }
+
+        // ✅ SECURITY LOG: Log the status change for audit trail
+        // Status update is persisted and emitted via socket events (no terminal log).
 
         const rider = await Rider.findByIdAndUpdate(
             riderId,
             {
-                isOnline: status,
-                isAvailable: status, // Sync isAvailable with isOnline
-                lastOnlineAt: status ? new Date() : null
+                isOnline: normalizedStatus,
+                lastOnlineAt: normalizedStatus ? new Date() : null
             },
             { new: true }
         );
 
+        if (!rider) {
+            return res.status(404).json({ message: "Rider not found" });
+        }
+
         // Emit real-time status update
         if (req.io) {
             req.io.emit('rider_status_update', { riderId: rider._id, isOnline: rider.isOnline });
+            await broadcastOnlineRiders(req.io);
+
+            // Ensure visibility on admin map immediately upon going online
+            if (rider.isOnline && rider.currentLocation?.coordinates) {
+                req.io.to('admins').emit('rider_location_update', {
+                    riderId: rider._id,
+                    name: rider.name,
+                    phone: rider.phone,
+                    Location: rider.Location,
+                    direction: rider.direction,
+                    vehicleType: rider.documents?.vehicleType,
+                    coordinates: {
+                        latitude: rider.currentLocation.coordinates[1],
+                        longitude: rider.currentLocation.coordinates[0]
+                    }
+                });
+            }
         }
 
         res.json({
             success: true,
-            message: status ? "You are ONLINE 🟢" : "You are OFFLINE 🔴",
-            isOnline: rider.isOnline,
-            isAvailable: rider.isAvailable
+            message: normalizedStatus ? "You are ONLINE 🟢" : "You are OFFLINE 🔴",
+            isOnline: rider.isOnline
         });
 
     } catch (err) {
@@ -430,6 +535,14 @@ export const updateLocation = async (req, res) => {
     try {
         const { Location, direction, latitude, longitude } = req.body;
         const riderId = req.user.id;
+
+        const riderStatus = await Rider.findById(riderId).select('isOnline');
+        if (!riderStatus) {
+            return res.status(404).json({ message: "Rider not found" });
+        }
+        if (!riderStatus.isOnline) {
+            return res.status(403).json({ message: "Go online to update location" });
+        }
 
         const updateData = {};
         if (Location) updateData.Location = Location;
@@ -453,15 +566,17 @@ export const updateLocation = async (req, res) => {
         }).select('_id customer status');
 
         // Emit real-time location update for tracking
-        if (req.io) {
+        if (req.io && rider.isOnline) {
             const payload = {
                 riderId: rider._id,
                 name: rider.name,
                 phone: rider.phone,
                 Location: rider.Location,
                 direction: rider.direction,
+                isOnline: rider.isOnline,
+                vehicleType: rider.documents?.vehicleType,
                 coordinates: rider.currentLocation?.coordinates
-                    ? { longitude: rider.currentLocation.coordinates[0], latitude: rider.currentLocation.coordinates[1] }
+                    ? { latitude: rider.currentLocation.coordinates[1], longitude: rider.currentLocation.coordinates[0] }
                     : null,
                 orderId: activeOrder ? activeOrder._id : null,
                 customerId: activeOrder ? activeOrder.customer : null
@@ -469,10 +584,12 @@ export const updateLocation = async (req, res) => {
 
             const coords = payload.coordinates || {};
             const regionKey = getRegionKeyFromCoords(coords.latitude, coords.longitude);
+
+            // Always emit to global admins room to ensure visibility
+            req.io.to('admins').emit('rider_location_update', payload);
+
             if (regionKey) {
                 req.io.to(`admins_region:${regionKey}`).emit('rider_location_update', payload);
-            } else {
-                req.io.to('admins').emit('rider_location_update', payload);
             }
         }
 
@@ -548,8 +665,26 @@ export const getRoute = async (req, res) => {
             { lat: dropLat, lng: dropLng }
         );
 
-        if (!route) {
-            return res.status(404).json({ message: 'Route not found' });
+        // Do not fail delivery UX when OSRM is unavailable; provide a safe fallback route.
+        if (!route?.geometry?.coordinates?.length) {
+            const distanceKm = getDistanceFromLatLonInKm(pickupLat, pickupLng, dropLat, dropLng);
+            const distanceMeters = Number.isFinite(distanceKm) ? Math.max(0, Math.round(distanceKm * 1000)) : 0;
+            const fallbackDurationSeconds = distanceMeters > 0 ? Math.max(60, Math.round(distanceMeters / 8.33)) : 60;
+            return res.json({
+                success: true,
+                route: {
+                    distance: distanceMeters,
+                    duration: fallbackDurationSeconds,
+                    geometry: {
+                        type: 'LineString',
+                        coordinates: [
+                            [pickupLng, pickupLat],
+                            [dropLng, dropLat]
+                        ]
+                    },
+                    isFallback: true
+                }
+            });
         }
 
         res.json({ success: true, route });
@@ -587,7 +722,9 @@ export const deleteRiderAccount = async (req, res) => {
 export const getMyOrders = async (req, res) => {
     try {
         const riderId = req.rider ? req.rider._id : req.user.id;
-        const orders = await Order.find({ rider: riderId }).sort({ createdAt: -1 });
+        const orders = await Order.find({
+            rider: riderId
+        }).sort({ createdAt: -1 });
 
         // Get rider's current location for distance calc
         let riderLocation = req.rider?.currentLocation?.coordinates
@@ -1133,7 +1270,7 @@ export const getRiderProfile = async (req, res) => {
                 Location: rider.Location,
                 direction: rider.direction,
                 verificationStatus: rider.verificationStatus,
-                isAvailable: rider.isAvailable,
+                isOnline: rider.isOnline,
                 totalDeliveries: rider.totalDeliveries,
                 createdAt: rider.createdAt,
                 profilePhoto: getImageUrl(rider.profilePhoto, rider._id, 'profile'),
@@ -1287,16 +1424,21 @@ export const uploadRiderDocuments = async (req, res) => {
         if (req.io) {
             const payload = {
                 riderId: rider._id,
+                name: rider.name,
+                phone: rider.phone,
                 Location: rider.Location,
                 direction: rider.direction,
-                coordinates: rider.currentLocation?.coordinates ? { longitude: rider.currentLocation.coordinates[0], latitude: rider.currentLocation.coordinates[1] } : null
+                vehicleType: rider.documents?.vehicleType,
+                coordinates: rider.currentLocation?.coordinates ? { latitude: rider.currentLocation.coordinates[1], longitude: rider.currentLocation.coordinates[0] } : null
             };
             const coords = payload.coordinates || {};
             const regionKey = getRegionKeyFromCoords(coords.latitude, coords.longitude);
+
+            // Always emit to global admins room to ensure visibility
+            req.io.to('admins').emit('rider_location_update', payload);
+
             if (regionKey) {
                 req.io.to(`admins_region:${regionKey}`).emit('rider_location_update', payload);
-            } else {
-                req.io.to('admins').emit('rider_location_update', payload);
             }
         }
 
@@ -1357,7 +1499,7 @@ export const getDashboardStats = async (req, res) => {
         const riderId = req.user.id;
 
         // Fetch rider details for dashboard display
-        const rider = await Rider.findById(riderId).select('Location direction isAvailable isOnline');
+        const rider = await Rider.findById(riderId).select('Location direction isOnline');
 
         // Get total orders
         const totalOrders = await Order.countDocuments({ rider: riderId });
@@ -1410,7 +1552,6 @@ export const getDashboardStats = async (req, res) => {
             rider: {
                 Location: rider?.Location,
                 direction: rider?.direction,
-                isAvailable: rider?.isAvailable,
                 isOnline: rider?.isOnline
             },
             totalOrders,
@@ -1538,7 +1679,6 @@ export const riderOnline = async (req, res) => {
             riderId,
             {
                 isOnline: true,
-                isAvailable: true,
                 lastOnlineAt: new Date(),
                 ...(latitude && longitude && {
                     currentLocation: {
@@ -1556,15 +1696,36 @@ export const riderOnline = async (req, res) => {
                 ? { latitude, longitude }
                 : (rider.currentLocation?.coordinates ? { longitude: rider.currentLocation.coordinates[0], latitude: rider.currentLocation.coordinates[1] } : null);
 
+            const normalizedCoords = coords ? {
+                latitude: coords.latitude ?? coords.lat,
+                longitude: coords.longitude ?? coords.lng
+            } : null;
+
+            req.io.emit('rider_status_update', { riderId: rider._id, isOnline: true });
+            await broadcastOnlineRiders(req.io);
             req.io.emit('rider_online', {
                 riderId: rider._id,
                 name: rider.name,
                 phone: rider.phone,
                 location: rider.Location,
-                coordinates: coords,
+                coordinates: normalizedCoords,
+                vehicleType: rider.documents?.vehicleType,
                 timestamp: new Date(),
                 message: `${rider.name} is now online 🟢`
             });
+
+            // Also emit location update to ensure they appear on the map immediately
+            if (normalizedCoords) {
+                req.io.to('admins').emit('rider_location_update', {
+                    riderId: rider._id,
+                    name: rider.name,
+                    phone: rider.phone,
+                    Location: rider.Location,
+                    direction: rider.direction,
+                    vehicleType: rider.documents?.vehicleType,
+                    coordinates: normalizedCoords
+                });
+            }
         }
 
         res.json({
@@ -1575,7 +1736,6 @@ export const riderOnline = async (req, res) => {
                 name: rider.name,
                 phone: rider.phone,
                 isOnline: rider.isOnline,
-                isAvailable: rider.isAvailable,
                 location: rider.Location,
                 lastOnlineAt: rider.lastOnlineAt
             }
@@ -1603,13 +1763,15 @@ export const riderOffline = async (req, res) => {
             riderId,
             {
                 isOnline: false,
-                isAvailable: false
+                lastOnlineAt: null
             },
             { new: true }
         );
 
         // Broadcast rider going offline via Socket.IO
         if (req.io) {
+            req.io.emit('rider_status_update', { riderId: rider._id, isOnline: false });
+            await broadcastOnlineRiders(req.io);
             req.io.emit('rider_offline', {
                 riderId: rider._id,
                 name: rider.name,
@@ -1624,8 +1786,7 @@ export const riderOffline = async (req, res) => {
             rider: {
                 id: rider._id,
                 name: rider.name,
-                isOnline: rider.isOnline,
-                isAvailable: rider.isAvailable
+                isOnline: rider.isOnline
             }
         });
     } catch (error) {
@@ -1775,6 +1936,15 @@ export const simUpdateRiderLocation = async (req, res) => {
         rider.name = name;
         simDb.riders.set(riderId, rider);
 
+        if (req.io) {
+            req.io.to('admins').emit('rider_location_update', {
+                riderId: rider.id,
+                name: rider.name,
+                coordinates: { latitude: rider.lat, longitude: rider.lng },
+                vehicleType: 'bicycle' // Default for simulation testing
+            });
+        }
+
         return res.json({ success: true, rider });
     } catch (error) {
         return res.status(500).json({ success: false, message: error.message });
@@ -1843,3 +2013,5 @@ export const simGetOrder = async (req, res) => {
         return res.status(500).json({ success: false, message: error.message });
     }
 };
+
+

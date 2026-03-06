@@ -132,28 +132,8 @@ export const createTrackingOrder = async (req, res) => {
 
         const payload = await buildTrackingPayload(order);
         if (req.io) {
-            const orderPayload = payload?.order || {};
-            const compatibleOrderEventPayload = {
-                ...orderPayload,
-                dbOrderId: String(orderPayload?._id || ''),
-                orderCode: orderPayload.orderId,
-                pickupLocation: `${Number(orderPayload?.restaurantLocation?.lat || 0).toFixed(6)}, ${Number(orderPayload?.restaurantLocation?.lng || 0).toFixed(6)}`,
-                dropLocation: `${Number(orderPayload?.customerLocation?.lat || 0).toFixed(6)}, ${Number(orderPayload?.customerLocation?.lng || 0).toFixed(6)}`,
-                pickupCoordinates: {
-                    latitude: Number(orderPayload?.restaurantLocation?.lat),
-                    longitude: Number(orderPayload?.restaurantLocation?.lng)
-                },
-                dropCoordinates: {
-                    latitude: Number(orderPayload?.customerLocation?.lat),
-                    longitude: Number(orderPayload?.customerLocation?.lng)
-                },
-                totalAmount: 0
-            };
-
             req.io.to('tracking_admins').emit('tracking_order_created', payload);
             req.io.emit('new-order', payload);
-            req.io.emit('new_order', compatibleOrderEventPayload);
-            req.io.emit('rider_order_assigned', compatibleOrderEventPayload);
         }
 
         return res.status(201).json({ success: true, ...payload });

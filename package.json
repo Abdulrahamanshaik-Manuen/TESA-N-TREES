@@ -21,6 +21,7 @@
   "homepage": "https://github.com/manueninfotech/teasntrees_littleh_backend#readme",
   "dependencies": {
     "bcrypt": "^6.0.0",
+    "chocolatey": "^0.0.1",
     "cloudinary": "^2.9.0",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",

@@ -858,14 +858,15 @@
                         <button class="btn btn-primary" onclick="refreshLocation()">📍 My Location</button>
                     </div>
                     <div id="routeInfoPanel" class="route-panel">
-                        <h4>📦 Active Route Summary</h4>
+                        <h4>🛣️ Active Route Summary</h4>
                         <p><strong>Restaurant:</strong> <span id="routePickup">...</span></p>
                         <p><strong>Customer:</strong> <span id="routeDelivery">...</span></p>
                         <div class="route-meta-grid">
                             <div class="route-meta-item"><strong>ETA:</strong> <span id="routeEta">-</span></div>
-                            <div class="route-meta-item"><strong>Distance Left:</strong> <span id="routeDistance">-</span></div>
+                            <div class="route-meta-item"><strong>Distance Left:</strong> <span
+                                    id="routeDistance">-</span></div>
                         </div>
-                        <div id="routePackageStatus" class="package-status-chip">📦 Waiting for route selection</div>
+                        <div id="routePackageStatus" class="package-status-chip">?? Waiting for route selection</div>
                     </div>
 
                     <div class="map-wrapper">
@@ -878,7 +879,7 @@
                                 <button class="nav-btn nav-n" onclick="panMap('north')" title="Pan North">N</button>
                                 <button class="nav-btn nav-w" onclick="panMap('west')" title="Pan West">W</button>
                                 <button class="nav-btn nav-center" onclick="refreshLocation()"
-                                    title="Center Map">📍</button>
+                                    title="Center Map">??</button>
                                 <button class="nav-btn nav-e" onclick="panMap('east')" title="Pan East">E</button>
                                 <button class="nav-btn nav-s" onclick="panMap('south')" title="Pan South">S</button>
                             </div>
@@ -1029,7 +1030,60 @@
     </div>
 
     <script>
-        const DASHBOARD_DEFAULT_ZOOM = 0.9;
+        const DASHBOARD_DEFAULT_ZOOM = 1;
+
+        const RIDER_AUTH_TOKEN_KEY = 'rider_auth_token';
+        const getStoredRiderToken = () => {
+            try {
+                return String(sessionStorage.getItem(RIDER_AUTH_TOKEN_KEY) || '').trim() || null;
+            } catch (error) {
+                return null;
+            }
+        };
+        const persistRiderToken = (token) => {
+            const normalized = String(token || '').trim();
+            if (!normalized) return;
+            try {
+                sessionStorage.setItem(RIDER_AUTH_TOKEN_KEY, normalized);
+            } catch (error) {
+                // Ignore storage failures; auth bootstrap will fail safely if token is missing.
+            }
+        };
+        const clearRiderToken = () => {
+            try {
+                sessionStorage.removeItem(RIDER_AUTH_TOKEN_KEY);
+            } catch (error) {
+                // Ignore storage failures.
+            }
+        };
+        const bootstrapRiderTokenFromUrl = () => {
+            try {
+                const url = new URL(window.location.href);
+                const rt = String(url.searchParams.get('rt') || '').trim();
+                if (!rt) return null;
+                currentToken = rt;
+                persistRiderToken(rt);
+                url.searchParams.delete('rt');
+                window.history.replaceState({}, document.title, `${url.pathname}${url.search}${url.hash}`);
+                return rt;
+            } catch (error) {
+                // Ignore parsing failures.
+                return null;
+            }
+        };
+
+        let riderData = null;
+        let currentToken = getStoredRiderToken();
+        let riderSocket = null;
+        let incomingOrderPayload = null;
+        let hasActiveOrderLock = false;
+        let ordersIndex = {};
+        let riderLiveRefreshTimer = null;
+        let riderRefreshDebounceTimer = null;
+        let authFailureHandled = false;
+        const unavailableIncomingOrderIds = new Set();
+        const RIDER_LIVE_REFRESH_INTERVAL_MS = 10000;
+
 
         function applyDefaultDashboardZoom() {
             const zoom = Number(DASHBOARD_DEFAULT_ZOOM);
@@ -1055,66 +1109,164 @@
         applyDefaultDashboardZoom();
         window.addEventListener('resize', applyDefaultDashboardZoom);
 
-        const getStoredRiderToken = () => {
-            const sessionToken = sessionStorage.getItem('riderToken');
-            if (sessionToken) return sessionToken;
-            return localStorage.getItem('riderToken');
-        };
-
-        const persistRiderToken = (token) => {
-            if (!token) return;
-            sessionStorage.setItem('riderToken', token);
-            localStorage.setItem('riderToken', token);
-        };
-
-        const clearRiderToken = () => {
-            sessionStorage.removeItem('riderToken');
-            localStorage.removeItem('riderToken');
-        };
-
-        let riderData = null;
-        let currentToken = getStoredRiderToken();
-        if (currentToken) {
-            persistRiderToken(currentToken);
+        function updateCurrentDate() {
+            const now = new Date();
+            const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+            document.getElementById('currentDate').textContent = now.toLocaleDateString('en-IN', options);
         }
-        let map = null;
-        let mapInitPromise = null;
-        let riderMarker = null;
-        let locationWatchId = null;
-        let riderSocket = null;
-        let incomingOrderPayload = null;
-        let incomingOrderMap = null;
-        let incomingRouteLayer = null;
-        let incomingPickupMarker = null;
-        let incomingDropMarker = null;
-        let incomingRiderMarker = null;
-        let incomingRiderToPickupLayer = null;
-        let currentRiderPoint = null;
-        let hasActiveOrderLock = false;
-        let lastLocationSentAt = 0;
-        let lastSentCoords = null;
-        let ordersIndex = {};
-        let trackedOrderId = null;
-        let trackedOrderPickupPoint = null;
-        let trackedOrderDropPoint = null;
-        let trackedOrderRouteLayer = null;
-        let trackedOrderProgressLayer = null;
-        let trackedOrderPickupMarker = null;
-        let trackedOrderDropMarker = null;
-        let trackedOrderRenderSeq = 0;
-        let lastTrackingEtaAt = 0;
-        let lastTrackingEtaText = '-';
-        let lastTrackingDistanceText = '-';
-        const unavailableIncomingOrderIds = new Set();
-        const LIVE_MAP_FOCUS_ZOOM = 16;
-        const LAST_KNOWN_LOCATION_KEY = 'riderLastKnownLocation';
+
+        function renderMessage(container, className, text) {
+            if (!container) return;
+            const message = document.createElement('div');
+            message.className = className;
+            message.textContent = text;
+            container.replaceChildren(message);
+        }
+
+        function getOrderStatusMeta(status) {
+            const normalized = String(status || '').toLowerCase();
+            if (normalized === 'accepted') {
+                return { icon: '??', label: 'Heading to Pickup', step: 1 };
+            }
+            if (normalized === 'picked_up') {
+                return { icon: '??', label: 'Picked Up', step: 2 };
+            }
+            if (normalized === 'on_the_way') {
+                return { icon: '🚴', label: 'In Transit', step: 3 };
+            }
+            if (normalized === 'delivered') {
+                return { icon: '✅', label: 'Delivered', step: 4 };
+            }
+            if (normalized === 'cancelled') {
+                return { icon: '❌', label: 'Cancelled', step: 0 };
+            }
+            return { icon: '⏳', label: 'Pending', step: 0 };
+        }
+
+        function loadProtectedImages() {
+            const images = document.querySelectorAll('img[data-protected-src]');
+            images.forEach(img => {
+                const url = img.getAttribute('data-protected-src');
+                setProtectedImage(img, url);
+            });
+        }
+
+
+        function buildAuthHeaders(extraHeaders = {}) {
+            const headers = { ...extraHeaders };
+            const token = getStoredRiderToken() || currentToken;
+            if (token) {
+                headers.Authorization = `Bearer ${token}`;
+                currentToken = token;
+            }
+            return headers;
+        }
+
+        async function authFetch(url, options = {}) {
+            const mergedOptions = {
+                credentials: 'include',
+                ...options,
+                headers: buildAuthHeaders(options.headers || {})
+            };
+
+            return fetch(url, mergedOptions);
+        }
+
+        async function setProtectedImage(imgEl, url) {
+            if (!url || !imgEl) return;
+
+            if (/^https?:\/\//i.test(url)) {
+                imgEl.src = url;
+                return;
+            }
+
+            try {
+                const response = await authFetch(url);
+                if (!response.ok) return;
+                const blob = await response.blob();
+                imgEl.src = URL.createObjectURL(blob);
+            } catch (error) {
+                console.error('Error loading image:', error);
+            }
+        }
+
+
+        function switchSection(sectionId) {
+            document.querySelectorAll('.sidebar-menu button').forEach(btn => {
+                btn.classList.remove('active');
+            });
+            if (typeof event !== 'undefined' && event?.target) {
+                event.target.classList.add('active');
+            } else {
+                const sidebarBtn = document.querySelector(`.sidebar-menu button[onclick="switchSection('${sectionId}')"]`);
+                if (sidebarBtn) sidebarBtn.classList.add('active');
+            }
+
+            document.querySelectorAll('.content-section').forEach(section => {
+                section.classList.remove('active');
+            });
+            document.getElementById(sectionId).classList.add('active');
+
+            switch (sectionId) {
+                case 'orders':
+                    loadOrders();
+                    break;
+                case 'maps':
+                    setTimeout(async () => {
+                        await initMap();
+                        if (map) {
+                            map.invalidateSize();
+                            if (trackedOrderId && ordersIndex[trackedOrderId]) {
+                                await renderTrackedOrderMap(ordersIndex[trackedOrderId], true);
+                            } else if (currentRiderPoint) {
+                                map.setView([currentRiderPoint.lat, currentRiderPoint.lng], RIDER_MAP_IMPLICIT_ZOOM);
+                            }
+                        }
+                    }, 100);
+                    break;
+                case 'earnings':
+                    loadEarnings();
+                    break;
+                case 'documents':
+                    loadDocuments();
+                    break;
+                case 'settings':
+                    loadSettings();
+                    break;
+            }
+        }
+
+        function setActiveDeliveryMode(enabled) {
+            document.body.setAttribute('data-active-order', enabled ? 'true' : 'false');
+        }
+
+
+        function updateOnlineStatusUI(isOnline) {
+            const btn = document.getElementById('onlineStatusBtn');
+            if (isOnline) {
+                btn.className = 'status-toggle-btn online';
+                btn.textContent = '🟢 Online';
+            } else {
+                btn.className = 'status-toggle-btn offline';
+                btn.textContent = '🔴 Offline';
+            }
+        }
+
+        function isRiderOnlineInUI() {
+            const btn = document.getElementById('onlineStatusBtn');
+            return Boolean(btn && btn.classList.contains('online'));
+        }
+
 
         // Initialize dashboard
         window.onload = function () {
-            if (!currentToken) {
-                window.location.href = '/';
+            const tokenFromUrl = bootstrapRiderTokenFromUrl();
+            const bootToken = tokenFromUrl || getStoredRiderToken() || currentToken;
+            if (!bootToken) {
+                window.location.replace('/');
                 return;
             }
+            // Token is tab-scoped; proceed with authenticated rider bootstrap.
             startLocationTracking();
             getCurrentPosition({ enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 })
                 .then(async (position) => {
@@ -1136,98 +1288,51 @@
             loadRiderProfile();
             loadDashboardStats();
             loadOrders();
+            startRiderLiveRefresh();
             updateCurrentDate();
         };
 
-        function buildAuthHeaders(extraHeaders = {}) {
-            const headers = { ...extraHeaders };
-            if (currentToken) {
-                headers['Authorization'] = `Bearer ${currentToken}`;
-            }
-            return headers;
+        function queueRiderDataRefresh(delayMs = 120) {
+            if (riderRefreshDebounceTimer) clearTimeout(riderRefreshDebounceTimer);
+            riderRefreshDebounceTimer = setTimeout(() => {
+                riderRefreshDebounceTimer = null;
+                loadDashboardStats();
+                loadOrders();
+            }, delayMs);
         }
 
-        async function authFetch(url, options = {}) {
-            const mergedOptions = {
-                credentials: 'omit',
-                ...options,
-                headers: buildAuthHeaders(options.headers || {})
-            };
-
-            return fetch(url, mergedOptions);
+        function startRiderLiveRefresh() {
+            if (riderLiveRefreshTimer) return;
+            riderLiveRefreshTimer = setInterval(() => {
+                queueRiderDataRefresh(0);
+            }, RIDER_LIVE_REFRESH_INTERVAL_MS);
         }
 
-        async function setProtectedImage(imgEl, url) {
-            if (!url || !imgEl) return;
-
-            // If it's a public URL (e.g., Cloudinary), set directly to avoid CORS issues
-            if (/^https?:\/\//i.test(url)) {
-                imgEl.src = url;
-                return;
+        function stopRiderLiveRefresh() {
+            if (riderLiveRefreshTimer) {
+                clearInterval(riderLiveRefreshTimer);
+                riderLiveRefreshTimer = null;
             }
-
-            // Otherwise, treat as protected API route and fetch with token
-            try {
-                const response = await authFetch(url);
-                if (!response.ok) return;
-                const blob = await response.blob();
-                imgEl.src = URL.createObjectURL(blob);
-            } catch (error) {
-                console.error('Error loading image:', error);
+            if (riderRefreshDebounceTimer) {
+                clearTimeout(riderRefreshDebounceTimer);
+                riderRefreshDebounceTimer = null;
             }
         }
 
-        function updateCurrentDate() {
-            const now = new Date();
-            const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
-            document.getElementById('currentDate').textContent = now.toLocaleDateString('en-IN', options);
-        }
-
-        function switchSection(sectionId) {
-            // Update sidebar active state
-            document.querySelectorAll('.sidebar-menu button').forEach(btn => {
-                btn.classList.remove('active');
-            });
-            if (typeof event !== 'undefined' && event?.target) {
-                event.target.classList.add('active');
-            } else {
-                const sidebarBtn = document.querySelector(`.sidebar-menu button[onclick="switchSection('${sectionId}')"]`);
-                if (sidebarBtn) sidebarBtn.classList.add('active');
+        function handleAuthFailure(message = 'Session expired. Please login again.') {
+            if (authFailureHandled) return;
+            authFailureHandled = true;
+            clearRiderToken();
+            stopRiderLiveRefresh();
+            stopLocationTracking();
+            if (riderSocket) {
+                riderSocket.disconnect();
+                riderSocket = null;
             }
-
-            // Show selected section
-            document.querySelectorAll('.content-section').forEach(section => {
-                section.classList.remove('active');
-            });
-            document.getElementById(sectionId).classList.add('active');
-
-            // Load section data
-            switch (sectionId) {
-                case 'orders':
-                    loadOrders();
-                    break;
-                case 'maps':
-                    setTimeout(async () => {
-                        await initMap();
-                        if (map) {
-                            map.invalidateSize();
-                            if (trackedOrderId && ordersIndex[trackedOrderId]) {
-                                await renderTrackedOrderMap(ordersIndex[trackedOrderId], true);
-                            } else if (currentRiderPoint) {
-                                map.setView([currentRiderPoint.lat, currentRiderPoint.lng], LIVE_MAP_FOCUS_ZOOM);
-                            }
-                        }
-                    }, 100);
-                    break;
-                case 'earnings':
-                    loadEarnings();
-                    break;
-                case 'documents':
-                    loadDocuments();
-                    break;
-                case 'settings':
-                    loadSettings();
-                    break;
+            document.getElementById('riderName').textContent = message;
+            const ordersContent = document.getElementById('ordersContent');
+            if (ordersContent) {
+                renderMessage(ordersContent, 'message error', message);
             }
         }
 
@@ -1241,7 +1346,14 @@
                     initRiderNotifications(riderData?.id || riderData?._id);
                     updateProfileUI();
                 } else if (response.status === 401 || response.status === 403) {
-                    logout();
+                    let message = 'Session expired. Please login again.';
+                    try {
+                        const data = await response.json();
+                        if (data?.message) message = data.message;
+                    } catch (error) {
+                        // Keep fallback message.
+                    }
+                    handleAuthFailure(message);
                 } else {
                     console.error('Failed to load profile:', response.status);
                     document.getElementById('riderName').textContent = 'Error loading profile';
@@ -1309,14 +1421,6 @@
             document.getElementById('todayOrders').textContent = stats.todayOrders || 0;
         }
 
-        function renderMessage(container, className, text) {
-            if (!container) return;
-            const message = document.createElement('div');
-            message.className = className;
-            message.textContent = text;
-            container.replaceChildren(message);
-        }
-
         async function loadOrders() {
             const content = document.getElementById('ordersContent');
             renderMessage(content, 'loading', 'Loading orders...');
@@ -1331,6 +1435,7 @@
                         const normalized = String(order.status || '').toLowerCase();
                         return ['accepted', 'picked_up', 'on_the_way'].includes(normalized);
                     });
+                    setActiveDeliveryMode(hasActiveOrderLock);
                     displayOrders(orders);
                     if (trackedOrderId && map) {
                         const trackedOrder = orders.find((order) => String(order._id) === String(trackedOrderId));
@@ -1345,7 +1450,7 @@
                             clearTrackedOrderLayers();
                             document.getElementById('routeEta').textContent = '-';
                             document.getElementById('routeDistance').textContent = '-';
-                            document.getElementById('routePackageStatus').textContent = '📦 Waiting for route selection';
+                            document.getElementById('routePackageStatus').textContent = '?? Waiting for route selection';
                         }
                     }
                 }
@@ -1413,7 +1518,7 @@
                 row.appendChild(statusCell);
 
                 const earningsCell = document.createElement('td');
-                earningsCell.textContent = `₹${order.earnings || 50}`;
+                earningsCell.textContent = `?${order.earnings || 50}`;
                 row.appendChild(earningsCell);
 
                 const dateCell = document.createElement('td');
@@ -1506,6 +1611,7 @@
                 });
                 if (response.ok) {
                     hasActiveOrderLock = false;
+                    setActiveDeliveryMode(false);
                     loadOrders();
                     loadDashboardStats();
                 } else {
@@ -1536,159 +1642,6 @@
             trackedOrderDropPoint = await resolveOrderPoint(order, 'drop', delivery);
             await renderTrackedOrderMap(order, true);
             document.getElementById('maps').scrollIntoView({ behavior: 'smooth' });
-        }
-
-        function getOrderStatusMeta(status) {
-            const normalized = String(status || '').toLowerCase();
-            if (normalized === 'accepted') {
-                return { icon: '📍', label: 'Heading to Pickup', step: 1 };
-            }
-            if (normalized === 'picked_up') {
-                return { icon: '📦', label: 'Picked Up', step: 2 };
-            }
-            if (normalized === 'on_the_way') {
-                return { icon: '🚚', label: 'In Transit', step: 3 };
-            }
-            if (normalized === 'delivered') {
-                return { icon: '✅', label: 'Delivered', step: 4 };
-            }
-            if (normalized === 'cancelled') {
-                return { icon: '❌', label: 'Cancelled', step: 0 };
-            }
-            return { icon: '🧾', label: 'Pending', step: 0 };
-        }
-
-        function createPinIcon(color) {
-            return L.divIcon({
-                className: '',
-                html: `<span class="delivery-pin" style="background:${color};"></span>`,
-                iconSize: [14, 14],
-                iconAnchor: [7, 7]
-            });
-        }
-
-        function createRiderIcon() {
-            return L.divIcon({
-                className: '',
-                html: '<div style="width:34px;height:34px;border-radius:50%;background:#dcfce7;display:flex;align-items:center;justify-content:center;font-size:22px;line-height:1;border:2px solid #16a34a;box-shadow:0 2px 8px rgba(0,0,0,0.25);">🚴</div>',
-                iconSize: [34, 34],
-                iconAnchor: [17, 17]
-            });
-        }
-
-        function clearTrackedOrderLayers() {
-            if (!map) return;
-            if (trackedOrderRouteLayer) {
-                map.removeLayer(trackedOrderRouteLayer);
-                trackedOrderRouteLayer = null;
-            }
-            if (trackedOrderProgressLayer) {
-                map.removeLayer(trackedOrderProgressLayer);
-                trackedOrderProgressLayer = null;
-            }
-            if (trackedOrderPickupMarker) {
-                map.removeLayer(trackedOrderPickupMarker);
-                trackedOrderPickupMarker = null;
-            }
-            if (trackedOrderDropMarker) {
-                map.removeLayer(trackedOrderDropMarker);
-                trackedOrderDropMarker = null;
-            }
-        }
-
-        function fitMapToLayers(layers = [], options = {}) {
-            if (!map) return;
-            const validLayers = Array.isArray(layers) ? layers.filter(Boolean) : [];
-            if (validLayers.length === 0) return;
-            const bounds = L.featureGroup(validLayers).getBounds();
-            if (!bounds || !bounds.isValid()) return;
-            map.fitBounds(bounds, {
-                padding: options.padding || [36, 36],
-                maxZoom: Number.isFinite(options.maxZoom) ? options.maxZoom : 17
-            });
-        }
-
-        async function renderTrackedOrderMap(order = null, fitView = false) {
-            if (!map || !order) return;
-
-            const renderSeq = ++trackedOrderRenderSeq;
-            clearTrackedOrderLayers();
-            if (trackedOrderPickupPoint) {
-                trackedOrderPickupMarker = L.marker(
-                    [trackedOrderPickupPoint.lat, trackedOrderPickupPoint.lng],
-                    { icon: createPinIcon('#dc2626') }
-                ).addTo(map).bindPopup('Restaurant Location');
-            }
-            if (trackedOrderDropPoint) {
-                trackedOrderDropMarker = L.marker(
-                    [trackedOrderDropPoint.lat, trackedOrderDropPoint.lng],
-                    { icon: createPinIcon('#b91c1c') }
-                ).addTo(map).bindPopup('Customer Location');
-            }
-
-            if (trackedOrderPickupPoint && trackedOrderDropPoint) {
-                const roadRoute = await fetchRoadRoute(trackedOrderPickupPoint, trackedOrderDropPoint);
-                if (renderSeq !== trackedOrderRenderSeq) return;
-                if (roadRoute?.geometry?.coordinates) {
-                    const latLngs = roadRoute.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
-                    trackedOrderRouteLayer = L.polyline(latLngs, {
-                        color: '#16a34a',
-                        weight: 4,
-                        opacity: 0.8
-                    }).addTo(map);
-                }
-            }
-
-            const statusMeta = getOrderStatusMeta(order.status);
-            const statusEl = document.getElementById('routePackageStatus');
-            statusEl.textContent = `${statusMeta.icon} ${statusMeta.label}`;
-
-            const nextStop = ['accepted'].includes(String(order.status || '').toLowerCase())
-                ? trackedOrderPickupPoint
-                : ['picked_up', 'on_the_way'].includes(String(order.status || '').toLowerCase())
-                    ? trackedOrderDropPoint
-                    : null;
-
-            if (currentRiderPoint && nextStop) {
-                const progressRoute = await fetchRoadRoute(currentRiderPoint, nextStop);
-                if (renderSeq !== trackedOrderRenderSeq) return;
-                if (progressRoute?.geometry?.coordinates) {
-                    const progressLatLngs = progressRoute.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
-                    trackedOrderProgressLayer = L.polyline(progressLatLngs, {
-                        color: '#2563eb',
-                        weight: 3,
-                        opacity: 0.9
-                    }).addTo(map);
-                }
-
-                const now = Date.now();
-                if (!lastTrackingEtaAt || (now - lastTrackingEtaAt) > 15000) {
-                    if (progressRoute) {
-                        const etaMin = Math.max(1, Math.round(Number(progressRoute.duration || 0) / 60));
-                        const etaKm = Math.max(0.1, Number(progressRoute.distance || 0) / 1000);
-                        lastTrackingEtaText = `~${etaMin} min`;
-                        lastTrackingDistanceText = `${etaKm.toFixed(1)} km`;
-                    } else {
-                        lastTrackingEtaText = '-';
-                        lastTrackingDistanceText = '-';
-                    }
-                    lastTrackingEtaAt = now;
-                }
-                document.getElementById('routeEta').textContent = lastTrackingEtaText;
-                document.getElementById('routeDistance').textContent = lastTrackingDistanceText;
-            } else {
-                document.getElementById('routeEta').textContent = statusMeta.step >= 4 ? 'Completed' : '-';
-                document.getElementById('routeDistance').textContent = statusMeta.step >= 4 ? '0.0 km' : '-';
-            }
-
-            if (fitView) {
-                const layers = [];
-                if (trackedOrderRouteLayer) layers.push(trackedOrderRouteLayer);
-                if (trackedOrderProgressLayer) layers.push(trackedOrderProgressLayer);
-                if (trackedOrderPickupMarker) layers.push(trackedOrderPickupMarker);
-                if (trackedOrderDropMarker) layers.push(trackedOrderDropMarker);
-                fitMapToLayers(layers, { padding: [36, 36], maxZoom: 17 });
-            }
         }
 
         async function loadEarnings() {
@@ -1845,7 +1798,7 @@
                 const status = document.createElement('span');
                 status.style.color = uploaded ? 'var(--success)' : 'var(--danger)';
                 status.style.fontWeight = 'bold';
-                status.textContent = uploaded ? '✓ Uploaded' : '✗ Not Uploaded';
+                status.textContent = uploaded ? '✅ Uploaded' : '❌ Not Uploaded';
                 card.appendChild(status);
 
                 if (uploaded) {
@@ -1883,14 +1836,6 @@
             const statusEl = document.getElementById('docStatus');
             statusEl.textContent = allUploaded ? 'Complete' : 'Incomplete';
             statusEl.className = 'status-badge status-' + (allUploaded ? 'approved' : 'pending');
-        }
-
-        function loadProtectedImages() {
-            const images = document.querySelectorAll('img[data-protected-src]');
-            images.forEach(img => {
-                const url = img.getAttribute('data-protected-src');
-                setProtectedImage(img, url);
-            });
         }
 
         function loadSettings() {
@@ -2017,6 +1962,8 @@
             const isOnline = btn.classList.contains('online');
             const newStatus = !isOnline;
 
+            btn.disabled = true;
+
             try {
                 const response = await authFetch('/api/rider/toggle-online', {
                     method: 'POST',
@@ -2028,13 +1975,18 @@
 
                 if (response.ok && data.success) {
                     updateOnlineStatusUI(data.isOnline);
+                    if (riderSocket?.connected) {
+                        riderSocket.emit(data.isOnline ? 'rider-online' : 'rider-offline');
+                    }
+                    queueRiderDataRefresh(0);
                 } else {
-                    alert('Failed to update status: ' + (data.message || 'Unknown error'));
-                    updateOnlineStatusUI(isOnline); // Revert
+                    updateOnlineStatusUI(isOnline); // Revert silently
                 }
             } catch (error) {
                 console.error('Error toggling status:', error);
-                updateOnlineStatusUI(isOnline); // Revert
+                updateOnlineStatusUI(isOnline); // Revert silently
+            } finally {
+                btn.disabled = false;
             }
         }
 
@@ -2058,11 +2010,15 @@
             if (!orderId) return false;
             try {
                 const response = await authFetch(`/api/rider/orders/${encodeURIComponent(orderId)}/claimable`);
-                if (!response.ok) return false;
+                if (!response.ok) {
+                    // Do not silently drop real-time notifications when claim-check fails.
+                    return true;
+                }
                 const data = await response.json();
                 return Boolean(data?.claimable);
             } catch (error) {
-                return false;
+                // Keep order request visible on transient network/API failures.
+                return true;
             }
         }
 
@@ -2089,10 +2045,12 @@
             const pickup = payload.pickupLocation || 'N/A';
             const drop = payload.dropLocation || 'N/A';
             const amount = payload.totalAmount || payload.amount || 0;
-            const message = `${orderCode}: ${pickup} -> ${drop} (₹${amount})`;
+            const message = `${orderCode}: ${pickup} -> ${drop} (?${amount})`;
 
             showRiderNotification('New Order Request', message);
+            // Show the order request panel so rider can Accept/Reject in real-time.
             showOrderRequestModal(payload);
+            queueRiderDataRefresh(0);
         }
 
         function setOrderRequestStatus(message = '') {
@@ -2109,260 +2067,6 @@
 
         function getIncomingOrderDbId(payload = {}) {
             return payload._id || payload.dbOrderId || payload.id || null;
-        }
-
-        function parseLatLng(coords = null) {
-            if (!coords) return null;
-
-            if (Array.isArray(coords) && coords.length >= 2) {
-                const first = Number(coords[0]);
-                const second = Number(coords[1]);
-                if (!Number.isFinite(first) || !Number.isFinite(second)) return null;
-                if (Math.abs(first) <= 90 && Math.abs(second) <= 180) return { lat: first, lng: second };
-                if (Math.abs(second) <= 90 && Math.abs(first) <= 180) return { lat: second, lng: first };
-                return null;
-            }
-
-            if (typeof coords === 'string') {
-                const raw = coords.trim();
-                if (!raw) return null;
-                try {
-                    const parsed = JSON.parse(raw);
-                    return parseLatLng(parsed);
-                } catch (error) {
-                    const parts = raw.split(',').map((value) => Number(value.trim()));
-                    if (parts.length >= 2) return parseLatLng(parts);
-                }
-                return null;
-            }
-
-            if (typeof coords === 'object') {
-                if (Array.isArray(coords.coordinates)) {
-                    return parseLatLng(coords.coordinates);
-                }
-                const lat = Number(coords.latitude ?? coords.lat);
-                const lng = Number(coords.longitude ?? coords.lng ?? coords.lon);
-                if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-                return { lat, lng };
-            }
-
-            return null;
-        }
-
-        function getRestaurantAddress(order = {}) {
-            return order.restaurantAddress || order.pickupAddress || order.pickupLocation || order.restaurantLocation || 'N/A';
-        }
-
-        function getCustomerAddress(order = {}) {
-            return order.customerAddress || order.deliveryAddress || order.deliveryLocation || order.dropLocation || 'N/A';
-        }
-
-        async function resolveOrderPoint(order = {}, type = 'pickup', fallbackAddress = '') {
-            const coordinateCandidates = type === 'pickup'
-                ? [
-                    order.restaurantCoordinates,
-                    order.pickupCoordinates,
-                    order.restaurant?.coordinates,
-                    order.pickup?.coordinates
-                ]
-                : [
-                    order.customerCoordinates,
-                    order.deliveryCoordinates,
-                    order.dropCoordinates,
-                    order.customer?.coordinates,
-                    order.delivery?.coordinates
-                ];
-
-            for (const candidate of coordinateCandidates) {
-                const point = parseLatLng(candidate);
-                if (point) return point;
-            }
-
-            return geocodeAddress(fallbackAddress || '');
-        }
-
-        function getDistanceMeters(lat1, lng1, lat2, lng2) {
-            const toRad = (v) => (v * Math.PI) / 180;
-            const R = 6371000;
-            const dLat = toRad(lat2 - lat1);
-            const dLng = toRad(lng2 - lng1);
-            const a =
-                Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-                Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-                Math.sin(dLng / 2) * Math.sin(dLng / 2);
-            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-            return R * c;
-        }
-
-        async function sendRiderLocationUpdate(lat, lng, address = '', force = false) {
-            const now = Date.now();
-            const minIntervalMs = 8000;
-            const minDistanceMeters = 20;
-
-            if (!force && lastLocationSentAt && (now - lastLocationSentAt) < minIntervalMs) {
-                return;
-            }
-
-            if (!force && lastSentCoords) {
-                const moved = getDistanceMeters(lastSentCoords.lat, lastSentCoords.lng, lat, lng);
-                if (moved < minDistanceMeters) return;
-            }
-
-            try {
-                const payload = {
-                    latitude: lat,
-                    longitude: lng,
-                    Location: address || riderData?.Location || ''
-                };
-                await authFetch('/api/rider/location', {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-                lastLocationSentAt = now;
-                lastSentCoords = { lat, lng };
-            } catch (error) {
-                // Keep map tracking functional even if location API temporarily fails.
-            }
-        }
-
-        async function geocodeAddress(address = '') {
-            const q = String(address || '').trim();
-            if (!q) return null;
-            try {
-                const response = await authFetch(`/api/rider/map/geocode?address=${encodeURIComponent(q)}`);
-                if (!response.ok) return null;
-                const result = await response.json();
-                const lat = Number(result?.coordinates?.latitude);
-                const lng = Number(result?.coordinates?.longitude);
-                if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-                return { lat, lng };
-            } catch (error) {
-                return null;
-            }
-        }
-
-        async function resolveIncomingPoint(payload = {}, type) {
-            if (type === 'pickup') {
-                return parseLatLng(payload.pickupCoordinates) || await geocodeAddress(payload.pickupLocation || '');
-            }
-            return parseLatLng(payload.dropCoordinates) || await geocodeAddress(payload.dropLocation || '');
-        }
-
-        async function fetchRoadRoute(startPoint, endPoint) {
-            if (!startPoint || !endPoint) return null;
-            try {
-                const query = `pickupLat=${encodeURIComponent(startPoint.lat)}&pickupLng=${encodeURIComponent(startPoint.lng)}&dropLat=${encodeURIComponent(endPoint.lat)}&dropLng=${encodeURIComponent(endPoint.lng)}`;
-                const response = await authFetch(`/api/rider/map/route?${query}`);
-                if (!response.ok) return null;
-                const data = await response.json();
-                if (!data?.route?.geometry?.coordinates) {
-                    return null;
-                }
-                return data.route;
-            } catch (error) {
-                return null;
-            }
-        }
-
-        async function drawIncomingOrderRoute(payload = {}) {
-            const mapEl = document.getElementById('orderRequestMap');
-            if (!mapEl || typeof L === 'undefined') return;
-
-            if (!incomingOrderMap) {
-                const initialPoint = currentRiderPoint || getLastKnownLocation();
-                incomingOrderMap = L.map('orderRequestMap', {
-                    zoomControl: true,
-                    attributionControl: true
-                }).setView(
-                    initialPoint ? [initialPoint.lat, initialPoint.lng] : [0, 0],
-                    initialPoint ? LIVE_MAP_FOCUS_ZOOM : 2
-                );
-
-                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                    attribution: '© OpenStreetMap contributors'
-                }).addTo(incomingOrderMap);
-            }
-
-            if (incomingRouteLayer) incomingOrderMap.removeLayer(incomingRouteLayer);
-            if (incomingPickupMarker) incomingOrderMap.removeLayer(incomingPickupMarker);
-            if (incomingDropMarker) incomingOrderMap.removeLayer(incomingDropMarker);
-            if (incomingRiderMarker) incomingOrderMap.removeLayer(incomingRiderMarker);
-            if (incomingRiderToPickupLayer) incomingOrderMap.removeLayer(incomingRiderToPickupLayer);
-
-            setOrderRequestStatus('Loading route map...');
-
-            const [pickupPoint, dropPoint] = await Promise.all([
-                resolveIncomingPoint(payload, 'pickup'),
-                resolveIncomingPoint(payload, 'drop')
-            ]);
-
-            if (pickupPoint) {
-                incomingPickupMarker = L.marker([pickupPoint.lat, pickupPoint.lng]).addTo(incomingOrderMap)
-                    .bindPopup('Pickup');
-            }
-
-            if (dropPoint) {
-                incomingDropMarker = L.marker([dropPoint.lat, dropPoint.lng]).addTo(incomingOrderMap)
-                    .bindPopup('Delivery');
-            }
-
-            if (pickupPoint && dropPoint) {
-                const roadRoute = await fetchRoadRoute(pickupPoint, dropPoint);
-                if (roadRoute) {
-                    const latLngs = roadRoute.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
-                    incomingRouteLayer = L.polyline(latLngs, {
-                        color: '#16a34a',
-                        weight: 4,
-                        opacity: 0.8
-                    }).addTo(incomingOrderMap);
-
-                    const km = (Number(roadRoute.distance || 0) / 1000).toFixed(1);
-                    const mins = Math.max(1, Math.round(Number(roadRoute.duration || 0) / 60));
-                    setOrderRequestStatus(`Green: Pickup -> Delivery (${km} km, ~${mins} min).`);
-                } else {
-                    setOrderRequestStatus('Road route unavailable for pickup to delivery.');
-                }
-
-                if (currentRiderPoint) {
-                    incomingRiderMarker = L.marker([currentRiderPoint.lat, currentRiderPoint.lng], { icon: createRiderIcon() }).addTo(incomingOrderMap)
-                        .bindPopup('Your Location');
-                    const riderToPickupRoute = await fetchRoadRoute(currentRiderPoint, pickupPoint);
-                    if (riderToPickupRoute?.geometry?.coordinates) {
-                        const riderToPickupLatLngs = riderToPickupRoute.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
-                        incomingRiderToPickupLayer = L.polyline(riderToPickupLatLngs, {
-                            color: '#2563eb',
-                            weight: 3,
-                            opacity: 0.85
-                        }).addTo(incomingOrderMap);
-                        setOrderRequestStatus(`${document.getElementById('orderRequestStatus').textContent} Blue: You -> Pickup.`);
-                    } else {
-                        setOrderRequestStatus(`${document.getElementById('orderRequestStatus').textContent} Rider-to-pickup road route unavailable.`);
-                    }
-                }
-
-                const layers = [];
-                if (incomingRouteLayer) layers.push(incomingRouteLayer);
-                if (incomingRiderToPickupLayer) layers.push(incomingRiderToPickupLayer);
-                if (layers.length > 0) {
-                    const group = L.featureGroup(layers);
-                    incomingOrderMap.fitBounds(group.getBounds(), { padding: [30, 30] });
-                }
-            } else if (pickupPoint || dropPoint) {
-                const onePoint = pickupPoint || dropPoint;
-                incomingOrderMap.setView([onePoint.lat, onePoint.lng], 15);
-                setOrderRequestStatus('Only one location found. You can still accept or reject.');
-            } else {
-                const fallbackPoint = currentRiderPoint || getLastKnownLocation();
-                if (fallbackPoint) {
-                    incomingOrderMap.setView([fallbackPoint.lat, fallbackPoint.lng], LIVE_MAP_FOCUS_ZOOM);
-                } else {
-                    incomingOrderMap.setView([0, 0], 2);
-                }
-                setOrderRequestStatus('Route map unavailable for this order.');
-            }
-
-            setTimeout(() => incomingOrderMap.invalidateSize(), 50);
         }
 
         function showOrderRequestModal(payload = {}) {
@@ -2429,6 +2133,8 @@
                 closeOrderRequestModal();
                 if (action === 'accept') {
                     hasActiveOrderLock = true;
+                    setActiveDeliveryMode(true);
+                    switchSection('orders');
                 }
                 showRiderNotification(
                     action === 'accept' ? 'Order Accepted' : 'Order Rejected',
@@ -2459,10 +2165,12 @@
         function ensureRiderSocket() {
             if (riderSocket) return riderSocket;
             if (typeof io === 'undefined') return null;
+            const token = getStoredRiderToken();
+            if (!token) return null;
 
             riderSocket = io({
                 auth: {
-                    token: currentToken || ''
+                    token
                 }
             });
 
@@ -2471,6 +2179,7 @@
                 if (currentRiderId) {
                     riderSocket.emit('register_rider', { riderId: currentRiderId });
                 }
+                queueRiderDataRefresh(0);
             });
 
             riderSocket.on('rider_order_assigned', (payload) => {
@@ -2481,7 +2190,7 @@
             riderSocket.on('new_order', (payload = {}) => {
                 const currentRiderId = String(riderData?.id || riderData?._id || '');
                 const assignedTo = String(payload.assignedTo || '');
-                if (!assignedTo || (currentRiderId && assignedTo === currentRiderId)) {
+                if (currentRiderId && assignedTo && assignedTo === currentRiderId) {
                     handleAssignedOrderNotification(payload);
                 }
             });
@@ -2504,6 +2213,10 @@
                 loadDashboardStats();
             });
 
+            riderSocket.on('order_status_update', () => {
+                queueRiderDataRefresh(0);
+            });
+
             riderSocket.on('order_accept_result', (payload = {}) => {
                 const currentOrderId = String(getIncomingOrderDbId(incomingOrderPayload) || '');
                 const resultOrderId = String(payload.orderId || '');
@@ -2512,6 +2225,8 @@
                 if (payload.status === 'accepted') {
                     closeOrderRequestModal();
                     hasActiveOrderLock = true;
+                    setActiveDeliveryMode(true);
+                    switchSection('orders');
                     showRiderNotification('Order Accepted', payload.message || 'Order accepted successfully.');
                     loadOrders();
                     loadDashboardStats();
@@ -2527,6 +2242,23 @@
                 }
             });
 
+            riderSocket.on('admin_order_decision', (payload = {}) => {
+                const currentRiderId = String(riderData?.id || riderData?._id || '');
+                const payloadRiderId = String(payload.riderId || '');
+                if (currentRiderId && payloadRiderId && currentRiderId !== payloadRiderId) return;
+                queueRiderDataRefresh(0);
+            });
+
+            riderSocket.on('rider_status_update', (payload = {}) => {
+                const currentRiderId = String(riderData?.id || riderData?._id || '');
+                const payloadRiderId = String(payload.riderId || '');
+                if (!currentRiderId || !payloadRiderId || currentRiderId !== payloadRiderId) return;
+                if (typeof payload.isOnline === 'boolean') {
+                    updateOnlineStatusUI(payload.isOnline);
+                }
+                queueRiderDataRefresh(0);
+            });
+
             return riderSocket;
         }
 
@@ -2535,17 +2267,6 @@
             if (!socket || !riderId) return;
 
             socket.emit('register_rider', { riderId });
-        }
-
-        function updateOnlineStatusUI(isOnline) {
-            const btn = document.getElementById('onlineStatusBtn');
-            if (isOnline) {
-                btn.className = 'status-toggle-btn online';
-                btn.textContent = '🟢 Online';
-            } else {
-                btn.className = 'status-toggle-btn offline';
-                btn.textContent = '🔴 Offline';
-            }
         }
 
         function requestPayment() {
@@ -2562,9 +2283,9 @@
         }
 
         async function logout() {
-            clearRiderToken();
-            currentToken = null;
+            stopRiderLiveRefresh();
             stopLocationTracking();
+            clearRiderToken();
             if (riderSocket) {
                 riderSocket.disconnect();
                 riderSocket = null;
@@ -2580,245 +2301,20 @@
             window.location.href = '/';
         }
 
-        function getCurrentPosition(options = {}) {
-            const geoOptions = {
-                enableHighAccuracy: false,
-                timeout: 8000,
-                maximumAge: 60000,
-                ...options
-            };
-            return new Promise((resolve, reject) => {
-                if (!navigator.geolocation) {
-                    reject(new Error('Geolocation not supported'));
-                    return;
-                }
-                navigator.geolocation.getCurrentPosition(
-                    resolve,
-                    reject,
-                    geoOptions
-                );
-            });
-        }
+        window.addEventListener('beforeunload', () => {
+            stopLocationTracking();
+            stopRiderLiveRefresh();
+        });
 
-        function saveLastKnownLocation(lat, lng) {
-            if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return;
-            try {
-                localStorage.setItem(LAST_KNOWN_LOCATION_KEY, JSON.stringify({
-                    lat: Number(lat),
-                    lng: Number(lng),
-                    updatedAt: Date.now()
-                }));
-            } catch (error) {
-                // Ignore storage failures.
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                queueRiderDataRefresh(0);
             }
-        }
+        });
 
-        function getLastKnownLocation() {
-            try {
-                const raw = localStorage.getItem(LAST_KNOWN_LOCATION_KEY);
-                if (!raw) return null;
-                const parsed = JSON.parse(raw);
-                const lat = Number(parsed?.lat);
-                const lng = Number(parsed?.lng);
-                if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-                return { lat, lng };
-            } catch (error) {
-                return null;
-            }
-        }
-
-        function stopLocationTracking() {
-            if (locationWatchId !== null && navigator.geolocation) {
-                navigator.geolocation.clearWatch(locationWatchId);
-                locationWatchId = null;
-            }
-        }
-
-        function startLocationTracking() {
-            if (!navigator.geolocation || locationWatchId !== null) return;
-
-            locationWatchId = navigator.geolocation.watchPosition(
-                async (position) => {
-                    const lat = position.coords.latitude;
-                    const lng = position.coords.longitude;
-                    const accuracy = position.coords.accuracy;
-                    currentRiderPoint = { lat, lng };
-                    saveLastKnownLocation(lat, lng);
-
-                    if (map) {
-                        await updateMapMarker(lat, lng, accuracy);
-                    } else {
-                        await sendRiderLocationUpdate(lat, lng, '', false);
-                    }
-                },
-                (error) => {
-                    console.error('Live location tracking error:', error);
-                },
-                { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
-            );
-        }
-
-        async function updateMapMarker(lat, lng, accuracy = null, options = {}) {
-            const {
-                focusMap = false,
-                forcePopup = false,
-                zoomLevel = LIVE_MAP_FOCUS_ZOOM
-            } = options;
-            currentRiderPoint = { lat, lng };
-            saveLastKnownLocation(lat, lng);
-            if (!map) return;
-
-            let popupHtml = `
-                <b>Current Location</b><br>
-                Lat: ${Number(lat).toFixed(6)}, Lng: ${Number(lng).toFixed(6)}
-            `;
-            let resolvedAddress = '';
-            if (Number.isFinite(accuracy)) {
-                popupHtml += `<br>Accuracy: ±${Math.round(accuracy)} m`;
-            }
-
-            if (!riderMarker) {
-                riderMarker = L.marker([lat, lng], { icon: createRiderIcon() }).addTo(map);
-            } else {
-                riderMarker.setLatLng([lat, lng]);
-            }
-            riderMarker.bindPopup(popupHtml);
-
-            if (focusMap) {
-                map.setView([lat, lng], zoomLevel);
-            }
-            if (forcePopup) {
-                riderMarker.openPopup();
-            }
-
-            try {
-                const response = await authFetch(`/api/rider/map/reverse-geocode?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`);
-                if (response.ok) {
-                    const data = await response.json();
-                    if (data?.address) {
-                        resolvedAddress = data.address;
-                        popupHtml = `<b>Current Location</b><br>${data.address}`;
-                        popupHtml += `<br>Lat: ${Number(lat).toFixed(6)}, Lng: ${Number(lng).toFixed(6)}`;
-                        if (Number.isFinite(accuracy)) {
-                            popupHtml += `<br>Accuracy: ±${Math.round(accuracy)} m`;
-                        }
-                    }
-                }
-                if (!resolvedAddress) {
-                    popupHtml = `<b>Current Location</b><br>Lat: ${Number(lat).toFixed(6)}, Lng: ${Number(lng).toFixed(6)}`;
-                    if (Number.isFinite(accuracy)) {
-                        popupHtml += `<br>Accuracy: ±${Math.round(accuracy)} m`;
-                    }
-                }
-            } catch (error) {
-                console.error('Geocoding error:', error);
-            }
-
-            if (riderMarker) {
-                riderMarker.bindPopup(popupHtml);
-                if (forcePopup) riderMarker.openPopup();
-            }
-
-            await sendRiderLocationUpdate(lat, lng, resolvedAddress);
-            if (trackedOrderId && ordersIndex[trackedOrderId]) {
-                await renderTrackedOrderMap(ordersIndex[trackedOrderId], false);
-            }
-        }
-
-        async function initMap() {
-            if (map) {
-                setTimeout(() => map.invalidateSize(), 0);
-            } else if (!mapInitPromise) {
-                mapInitPromise = (async () => {
-                    map = L.map('mapContainer');
-
-                    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                        attribution: '© OpenStreetMap contributors'
-                    }).addTo(map);
-
-                    L.control.scale().addTo(map);
-
-                    const initialPoint = currentRiderPoint || getLastKnownLocation();
-                    if (initialPoint) {
-                        map.setView([initialPoint.lat, initialPoint.lng], LIVE_MAP_FOCUS_ZOOM);
-                    } else {
-                        map.setView([0, 0], 2);
-                    }
-                    return map;
-                })();
-            }
-
-            if (!map && mapInitPromise) {
-                try {
-                    await mapInitPromise;
-                } finally {
-                    mapInitPromise = null;
-                }
-            } else {
-                mapInitPromise = null;
-            }
-
-            try {
-                const position = await getCurrentPosition({
-                    enableHighAccuracy: false,
-                    timeout: 8000,
-                    maximumAge: 60000
-                });
-                const lat = position.coords.latitude;
-                const lng = position.coords.longitude;
-                const accuracy = position.coords.accuracy;
-                setTimeout(() => map.invalidateSize(), 0);
-                await updateMapMarker(lat, lng, accuracy, {
-                    focusMap: true,
-                    forcePopup: true,
-                    zoomLevel: LIVE_MAP_FOCUS_ZOOM
-                });
-                startLocationTracking();
-            } catch (error) {
-                console.error('Could not read current location:', error);
-                setTimeout(() => map.invalidateSize(), 0);
-                alert('Unable to fetch current location right now. Please allow location permission and tap "My Location".');
-            }
-        }
-
-        async function refreshLocation() {
-            if (!map) {
-                await initMap();
-                return;
-            }
-
-            try {
-                const position = await getCurrentPosition({
-                    enableHighAccuracy: false,
-                    timeout: 8000,
-                    maximumAge: 60000
-                });
-                const lat = position.coords.latitude;
-                const lng = position.coords.longitude;
-                const accuracy = position.coords.accuracy;
-                await updateMapMarker(lat, lng, accuracy, {
-                    focusMap: true,
-                    forcePopup: true,
-                    zoomLevel: LIVE_MAP_FOCUS_ZOOM
-                });
-                startLocationTracking();
-            } catch (error) {
-                alert('Could not get current location.');
-            }
-        }
-
-        function panMap(direction) {
-            if (!map) return;
-            const offset = 150; // pixels to pan
-            if (direction === 'north') map.panBy([0, -offset]);
-            if (direction === 'south') map.panBy([0, offset]);
-            if (direction === 'east') map.panBy([offset, 0]);
-            if (direction === 'west') map.panBy([-offset, 0]);
-        }
-
-        window.addEventListener('beforeunload', stopLocationTracking);
 
     </script>
+    <script type="module" src="/services/geoLocation.js"></script>
 </body>
 
 </html>

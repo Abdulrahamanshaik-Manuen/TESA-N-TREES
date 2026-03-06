@@ -181,7 +181,6 @@
         .message.error {
             background: #fdecec;
         }
-
     </style>
 </head>
 
@@ -500,28 +499,19 @@
             const otp = document.getElementById('loginOtp').value;
             const messageDiv = document.getElementById('loginMessage');
 
-            const persistRiderToken = (token) => {
-                if (!token) return;
-                sessionStorage.setItem('riderToken', token);
-                localStorage.setItem('riderToken', token);
-            };
-
-            const clearRiderToken = () => {
-                sessionStorage.removeItem('riderToken');
-                localStorage.removeItem('riderToken');
-            };
+            // Rider auth uses per-tab sessionStorage token (Bearer auth).
 
             if (!otp) {
                 messageDiv.innerHTML = `<div class="message error">Please enter OTP</div>`;
                 return;
             }
 
-            // Prevent stale previous-session identity from being reused on failed login.
-            clearRiderToken();
+            // no client-side token to clear
 
             try {
                 const response = await fetch('/api/rider/login', {
                     method: 'POST',
+                    credentials: 'include',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ phone, otp })
                 });
@@ -531,16 +521,20 @@
                 if (response.ok) {
                     if (!result.token) {
                         messageDiv.innerHTML = `<div class="message error">Login succeeded but no session token was returned. Please try again.</div>`;
-                        clearRiderToken();
                         return;
                     }
 
                     messageDiv.innerHTML = `<div class="message success">${result.message}</div>`;
-                    clearRiderToken();
-                    persistRiderToken(result.token);
+                    try {
+                        sessionStorage.setItem('rider_auth_token', String(result.token));
+                    } catch (error) {
+                        messageDiv.innerHTML = `<div class="message error">Unable to store rider session in this tab. Please enable session storage and try again.</div>`;
+                        return;
+                    }
 
                     setTimeout(() => {
-                        window.location.href = '/riderDashboard';
+                        const rt = encodeURIComponent(String(result.token));
+                        window.location.href = `/riderDashboard?rt=${rt}`;
                     }, 1000);
                 } else {
                     messageDiv.innerHTML = `<div class="message error">${result.message}</div>`;

@@ -54,7 +54,6 @@ const riderSchema = new mongoose.Schema({
     verifiedAt: { type: Date, default: null },
     adminComments: { type: String, default: "" },
     isOnline: { type: Boolean, default: false },
-    isAvailable: { type: Boolean, default: true },
     lastOnlineAt: { type: Date, default: null },
     currentLocation: {
         type: {

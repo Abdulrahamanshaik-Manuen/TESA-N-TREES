@@ -7,12 +7,71 @@ import Admin from '../models/admin.js';
 import Rider from '../models/rider.js';
 import jwtConfig from '../config/jwt.js';
 import { addTokenSession } from '../utils/tokenSession.js';
-import { getCoordinates, getAddress } from '../services/geoLocation.js';
+import { getCoordinates } from '../services/geoLocation.js';
 
 const TEAS_N_TREES_PICKUP = {
     name: "Teas'n'Trees",
     latitude: 16.3090654,
     longitude: 80.4309655
+};
+const LITTLE_H_PICKUP = {
+    name: "Little H",
+    latitude: 16.314207,
+    longitude: 80.4187407,
+    address: "https://maps.app.goo.gl/KHMwhcfUi3HTXYdG6"
+};
+const PICKUP_LOCATIONS = {
+    TEAS_N_TREES: TEAS_N_TREES_PICKUP,
+    LITTLE_H: LITTLE_H_PICKUP
+};
+
+/**
+ * Fetches summary statistics for the admin dashboard.
+ */
+export const getAdminDashboardStats = async (req, res) => {
+    try {
+        const totalRiders = await Rider.countDocuments();
+        const onlineRiders = await Rider.countDocuments({ isOnline: true });
+        const pendingRiders = await Rider.countDocuments({ verificationStatus: 'pending' });
+        const totalOrders = await Order.countDocuments();
+        const activeOrders = await Order.countDocuments({ status: { $in: ['accepted', 'picked_up', 'on_the_way'] } });
+
+        res.json({
+            success: true,
+            stats: {
+                totalRiders,
+                onlineRiders,
+                pendingRiders,
+                totalOrders,
+                activeOrders
+            },
+            mapConfig: {
+                defaultLocation: {
+                    latitude: TEAS_N_TREES_PICKUP.latitude,
+                    longitude: TEAS_N_TREES_PICKUP.longitude
+                },
+                defaultZoom: 15,
+                defaultPickupKey: 'TEAS_N_TREES',
+                pickupOptions: [
+                    {
+                        key: 'TEAS_N_TREES',
+                        name: TEAS_N_TREES_PICKUP.name,
+                        latitude: TEAS_N_TREES_PICKUP.latitude,
+                        longitude: TEAS_N_TREES_PICKUP.longitude
+                    },
+                    {
+                        key: 'LITTLE_H',
+                        name: LITTLE_H_PICKUP.name,
+                        latitude: LITTLE_H_PICKUP.latitude,
+                        longitude: LITTLE_H_PICKUP.longitude,
+                        address: LITTLE_H_PICKUP.address
+                    }
+                ]
+            }
+        });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
 };
 
 const toFiniteNumber = (value) => {
@@ -27,6 +86,35 @@ const normalizeDropCoordinates = (coords) => {
     if (latitude === null || longitude === null) return null;
     if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) return null;
     return { latitude, longitude };
+};
+
+const normalizePickupChoice = (payload = {}) => {
+    const requestedKey = String(payload.pickupKey || payload.pickupOption || '').trim().toUpperCase();
+    const requestedName = String(payload.pickup || payload.pickupLocation || '').trim().toLowerCase();
+    const explicitCoords = normalizeDropCoordinates(payload.pickupCoordinates);
+
+    if (explicitCoords) {
+        return {
+            key: requestedKey || 'CUSTOM',
+            name: String(payload.pickup || payload.pickupLocation || 'Custom Pickup').trim() || 'Custom Pickup',
+            latitude: explicitCoords.latitude,
+            longitude: explicitCoords.longitude
+        };
+    }
+
+    if (requestedKey && PICKUP_LOCATIONS[requestedKey]) {
+        return { key: requestedKey, ...PICKUP_LOCATIONS[requestedKey] };
+    }
+
+    if (requestedName.includes('little h')) {
+        return { key: 'LITTLE_H', ...LITTLE_H_PICKUP };
+    }
+
+    if (requestedName.includes('teas') || requestedName.includes('trees')) {
+        return { key: 'TEAS_N_TREES', ...TEAS_N_TREES_PICKUP };
+    }
+
+    return { key: 'TEAS_N_TREES', ...TEAS_N_TREES_PICKUP };
 };
 
 const setAuthCookie = (res, token) => {
@@ -82,15 +170,16 @@ export const loginAdmin = async (req, res) => {
 export const createOrder = async (req, res) => {
     try {
         const { drop, items, amount, dropCoordinates } = req.body;
+        const selectedPickup = normalizePickupChoice(req.body);
 
         const pCoords = {
-            latitude: TEAS_N_TREES_PICKUP.latitude,
-            longitude: TEAS_N_TREES_PICKUP.longitude
+            latitude: selectedPickup.latitude,
+            longitude: selectedPickup.longitude
         };
         let dCoords = normalizeDropCoordinates(dropCoordinates);
-        const pAddress = TEAS_N_TREES_PICKUP.name;
+        const pAddress = selectedPickup.name;
         let dAddress = typeof drop === 'string' ? drop.trim() : '';
-        
+
         if (!dCoords && dAddress) {
             dCoords = await getCoordinates(dAddress);
         }
@@ -110,10 +199,7 @@ export const createOrder = async (req, res) => {
             });
         }
 
-        const resolvedDropAddress = await getAddress(dCoords.latitude, dCoords.longitude);
-        if (resolvedDropAddress) {
-            dAddress = resolvedDropAddress;
-        }
+        // Keep customer/admin provided drop text; do not overwrite it with reverse-geocoded address.
         const finalDropLocation = dAddress || `${dCoords.latitude}, ${dCoords.longitude}`;
 
         // Try to find a customer to link, or create a dummy ID
@@ -124,14 +210,20 @@ export const createOrder = async (req, res) => {
             customer = await mongoose.model('User').findOne();
         }
 
-        // Assign order to one eligible online rider so it is not visible to all riders.
+        // Notify all eligible riders who are online and currently connected via socket.
         const activeStatuses = ['accepted', 'picked_up', 'on_the_way'];
         const candidateRiders = await Rider.find({
             verificationStatus: 'approved',
             isOnline: true
         }).select('_id name').sort({ updatedAt: -1 });
 
-        let assignedRiderId = null;
+        const hasLiveSocket = (riderId) => {
+            const roomName = `rider:${String(riderId)}`;
+            const room = req.io?.sockets?.adapter?.rooms?.get(roomName);
+            return Boolean(room && room.size > 0);
+        };
+
+        let eligibleRiderIds = [];
         if (candidateRiders.length > 0) {
             const candidateIds = candidateRiders.map((r) => r._id);
             const busyRiderIds = await Order.find({
@@ -140,8 +232,9 @@ export const createOrder = async (req, res) => {
             }).distinct('rider');
 
             const busySet = new Set(busyRiderIds.map((id) => String(id)));
-            const availableRider = candidateRiders.find((r) => !busySet.has(String(r._id)));
-            if (availableRider) assignedRiderId = availableRider._id;
+            eligibleRiderIds = candidateRiders
+                .map((r) => String(r._id))
+                .filter((riderId) => !busySet.has(riderId) && hasLiveSocket(riderId));
         }
 
         const order = await Order.create({
@@ -154,8 +247,8 @@ export const createOrder = async (req, res) => {
             totalAmount: amount || 100,
             items: [{ name: items || 'Package', price: amount || 100, quantity: 1 }],
             status: 'pending',
-            orderState: assignedRiderId ? 'ASSIGNED' : 'PENDING',
-            rider: assignedRiderId,
+            orderState: 'PENDING',
+            rider: null,
             history: [{ status: 'pending', timestamp: new Date(), updatedByModel: 'Admin' }]
         });
 
@@ -179,14 +272,16 @@ export const createOrder = async (req, res) => {
                 orderId: order.orderId,
                 amount: order.totalAmount,
                 items: order.items,
-                assignedTo: assignedRiderId ? String(assignedRiderId) : null,
+                assignedTo: null,
+                notifiedRiderIds: eligibleRiderIds,
                 pickupCoordinates: order.pickupCoordinates,
                 dropCoordinates: order.dropCoordinates
             };
-            if (assignedRiderId) {
-                req.io.to(`rider:${String(assignedRiderId)}`).emit('rider_order_assigned', socketPayload);
-            }
-            req.io.emit('new_order', socketPayload);
+            eligibleRiderIds.forEach((riderId) => {
+                req.io.to(`rider:${riderId}`).emit('rider_order_assigned', socketPayload);
+            });
+            // Admin feed still receives events; riders do not get global broadcasts.
+            req.io.to('admins').emit('new_order', socketPayload);
         } else {
             console.error('❌ req.io is not defined in createOrder controller');
         }
@@ -293,10 +388,16 @@ export const getAllRiders = async (req, res) => {
         }
 
         const parsedLimit = Math.max(1, Math.min(5000, Number(limit) || 1000));
-        const riders = await Rider.find(filters)
-            .select('-password -documents')
-            .sort({ updatedAt: -1 })
-            .limit(parsedLimit);
+        const onlineFilter = { isOnline: true };
+        const [riders, totalCount, onlineRidersCount, totalRidersCount] = await Promise.all([
+            Rider.find(filters)
+                .select('-password -documents')
+                .sort({ updatedAt: -1 })
+                .limit(parsedLimit),
+            Rider.countDocuments(filters),
+            Rider.countDocuments(onlineFilter),
+            Rider.countDocuments()
+        ]);
 
         // Transform to include friendly coordinates for the map tracker
         const ridersWithCoords = riders.map(r => {
@@ -310,7 +411,37 @@ export const getAllRiders = async (req, res) => {
             return riderObj;
         });
 
-        res.json({ success: true, count: ridersWithCoords.length, riders: ridersWithCoords });
+        res.json({
+            success: true,
+            count: ridersWithCoords.length,
+            totalCount,
+            totalRidersCount,
+            onlineRidersCount,
+            riders: ridersWithCoords,
+            mapConfig: {
+                defaultLocation: {
+                    latitude: TEAS_N_TREES_PICKUP.latitude,
+                    longitude: TEAS_N_TREES_PICKUP.longitude
+                },
+                defaultZoom: 15,
+                defaultPickupKey: 'TEAS_N_TREES',
+                pickupOptions: [
+                    {
+                        key: 'TEAS_N_TREES',
+                        name: TEAS_N_TREES_PICKUP.name,
+                        latitude: TEAS_N_TREES_PICKUP.latitude,
+                        longitude: TEAS_N_TREES_PICKUP.longitude
+                    },
+                    {
+                        key: 'LITTLE_H',
+                        name: LITTLE_H_PICKUP.name,
+                        latitude: LITTLE_H_PICKUP.latitude,
+                        longitude: LITTLE_H_PICKUP.longitude,
+                        address: LITTLE_H_PICKUP.address
+                    }
+                ]
+            }
+        });
     } catch (error) {
         res.status(500).json({ message: error.message });
     }
@@ -349,5 +480,3 @@ export const getRiderDetails = async (req, res) => {
         res.status(500).json({ message: error.message });
     }
 };
-
-

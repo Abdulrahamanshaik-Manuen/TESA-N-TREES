@@ -4,7 +4,8 @@ import {
     getPendingRiders,
     verifyRider,
     getAllRiders,
-    getRiderDetails
+    getRiderDetails,
+    getAdminDashboardStats
 } from '../Controllers/adminControllers.js';
 import {
     authenticateToken,
@@ -21,6 +22,7 @@ router.post('/login', loginAdmin);
 // router.use(authenticateAdmin);
 // router.use(requireAdmin);
 
+router.get('/stats', getAdminDashboardStats);
 router.get('/riders/pending', getPendingRiders);
 router.get('/riders', getAllRiders);
 router.get('/riders/:riderId/details', getRiderDetails);

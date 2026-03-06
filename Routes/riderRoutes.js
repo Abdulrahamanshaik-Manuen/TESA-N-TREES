@@ -42,6 +42,7 @@ import {
     simGetPhase2Route,
     simGetOrder
 } from '../Controllers/riderControllers.js';
+import { logout } from '../Controllers/authControllers.js';
 import { authenticateToken, authenticateRider } from '../Middlewares/authMiddleware.js';
 
 const router = express.Router();
@@ -123,6 +124,8 @@ router.get('/current-order', authenticateRider, getCurrentOrder);
 router.get('/orders/available', authenticateRider, getAvailableOrders);
 router.get('/orders/:orderId/claimable', authenticateRider, isOrderClaimable);
 router.get('/available-orders', authenticateRider, getAvailableOrders);
+// newly added endpoint for compatibility
+router.post('/orders/:orderId/accept', authenticateRider, acceptOrder);
 router.put('/accept/:orderId', authenticateRider, acceptOrder);
 router.put('/reject/:orderId', authenticateRider, rejectOrder);
 router.put('/pickup/:orderId', authenticateRider, pickUpOrder);
@@ -135,5 +138,8 @@ router.post('/verify-otp/:orderId', authenticateRider, verifyOTPAndDeliver);
 router.get('/dashboard-stats', authenticateRider, getDashboardStats);
 router.get('/earnings', authenticateRider, getRiderEarnings);
 router.get('/orders/earnings', authenticateRider, getRiderEarnings);
+
+// Logout (uses shared controller)
+router.post('/logout', authenticateRider, logout);
 
 export default router;
