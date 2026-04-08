@@ -3,13 +3,12 @@ import mongoose from 'mongoose';
 const riderSchema = new mongoose.Schema({
     name: {
         type: String,
-        required: true,
         trim: true
     },
     phone: {
         type: String,
-        required: true,
-        unique: true
+        unique: true,
+        sparse: true
     },
     email: {
         type: String,
@@ -25,24 +24,22 @@ const riderSchema = new mongoose.Schema({
         default: "rider"
     },
     Location: {
-        type: String,
-        required: true
+        type: String
     },
     profilePhoto: { type: String },
     documents: {
-        selfiePhoto: { type: String, required: true },
-        Aadhar: { type: String, required: true },
-        aadharNumber: { type: String, required: true },
-        PanCardDetails: { type: String, required: true },
-        panNumber: { type: String, required: true },
-        licenseNumber: { type: String, required: true },
-        licenseNumberText: { type: String, required: true },
-        Rcnumber: { type: String, required: true },
-        rcNumber: { type: String, required: true },
+        selfiePhoto: { type: String },
+        Aadhar: { type: String },
+        aadharNumber: { type: String },
+        PanCardDetails: { type: String },
+        panNumber: { type: String },
+        licenseNumber: { type: String },
+        licenseNumberText: { type: String },
+        Rcnumber: { type: String },
+        rcNumber: { type: String },
         vehicleType: {
             type: String,
-            enum: ["bike", "scooter", "ebike"],
-            required: true
+            enum: ["bike", "scooter", "ebike"]
         }
     },
     verificationStatus: {
@@ -77,5 +74,21 @@ const riderSchema = new mongoose.Schema({
 
 riderSchema.index({ currentLocation: '2dsphere' });
 riderSchema.index({ isOnline: 1, updatedAt: -1 });
+riderSchema.index(
+    { 'documents.aadharNumber': 1 },
+    { unique: true, sparse: true }
+);
+riderSchema.index(
+    { 'documents.panNumber': 1 },
+    { unique: true, sparse: true }
+);
+riderSchema.index(
+    { 'documents.licenseNumberText': 1 },
+    { unique: true, sparse: true }
+);
+riderSchema.index(
+    { 'documents.rcNumber': 1 },
+    { unique: true, sparse: true }
+);
 
 export default mongoose.model("Rider", riderSchema);

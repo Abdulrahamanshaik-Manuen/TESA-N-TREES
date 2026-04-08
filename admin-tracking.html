@@ -351,7 +351,7 @@
             if (!orderId) return;
             state.currentOrderId = orderId;
             socket.emit('tracking_join_order', { orderId });
-            const data = await apiJson(`/track-order/${encodeURIComponent(orderId)}`);
+            const data = await apiJson(`/api/tracking/track-order/${encodeURIComponent(orderId)}`);
             clearMapLayers();
             drawOrder(data);
             setMessage(`Tracking ${orderId}`);
@@ -364,7 +364,7 @@
                 restaurantLocation: RESTAURANT,
                 customerLocation: { lat, lng }
             };
-            const data = await apiJson('/create-order', {
+            const data = await apiJson('/api/tracking/create-order', {
                 method: 'POST',
                 body: JSON.stringify(payload)
             });
@@ -378,7 +378,7 @@
                 setMessage('Select an order first', true);
                 return;
             }
-            const data = await apiJson('/pickup-order', {
+            const data = await apiJson('/api/tracking/pickup-order', {
                 method: 'POST',
                 body: JSON.stringify({ orderId: state.currentOrderId })
             });

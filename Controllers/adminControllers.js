@@ -323,8 +323,7 @@ export const verifyRider = async (req, res) => {
         if (!rider) return res.status(404).json({ message: "Rider not found" });
 
         rider.verificationStatus = status;
-        // Handle case where auth is bypassed
-        rider.verifiedBy = req.admin ? req.admin._id : "admin_bypass";
+        rider.verifiedBy = req.admin ? String(req.admin._id) : "admin_bypass";
         rider.verifiedAt = new Date();
         rider.adminComments = comments || "";
         rider.isActive = status === "approved";

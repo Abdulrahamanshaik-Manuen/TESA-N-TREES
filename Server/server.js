@@ -1,4 +1,5 @@
 ﻿import express from 'express';
+import 'dotenv/config';
 import cors from 'cors';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
@@ -30,12 +31,35 @@ const httpServer = createServer(app);
 const riderSocketMap = new Map();
 const adminSockets = new Set();
 const riderHeartbeats = new Map();
-const HEARTBEAT_TIMEOUT = 60000; // 60 seconds
+const HEARTBEAT_TIMEOUT = 60000; // 60 seconds   
 const HEARTBEAT_SWEEP_INTERVAL = 15000; // 15 seconds
 const ONLINE_UPDATE_DEBOUNCE_MS = 250;
 let onlineUpdateTimer = null;
 let onlineUpdateInFlight = false;
 let onlineUpdateQueued = false;
+const LEGACY_RIDER_IMAGE_INDEXES = [
+    'documents.Aadhar_1',
+    'documents.PanCardDetails_1',
+    'documents.licenseNumber_1',
+    'documents.Rcnumber_1'
+];
+
+const reconcileRiderIndexes = async () => {
+    try {
+        const existingIndexes = await Rider.collection.indexes();
+        const existingIndexNames = new Set(existingIndexes.map((index) => index.name));
+
+        for (const indexName of LEGACY_RIDER_IMAGE_INDEXES) {
+            if (!existingIndexNames.has(indexName)) continue;
+            await Rider.collection.dropIndex(indexName);
+            console.log(`Dropped legacy rider image index: ${indexName}`);
+        }
+
+        await Rider.syncIndexes();
+    } catch (error) {
+        console.error('Failed to reconcile rider indexes:', error.message);
+    }
+};
 
 const getOnlineRidersPayload = async () => {
     try {
@@ -195,6 +219,7 @@ const resetAllRidersOffline = async () => {
         console.error('Failed to reset rider online state on startup:', error.message);
     }
 };
+
 // Initialize Socket.IO for real-time communication
 const io = new Server(httpServer, {
     cors: {
@@ -308,12 +333,13 @@ io.on('connection', (socket) => {
                     io.to('admins').emit('rider_location_update', updatePayload);
                 }
             } catch (error) {
-                // Silent fail for ping errors to avoid log spam
+                // Silent fail for ping errors to avoid log spam       
             }
         }
     });
 
-    // Handle explicit online status toggle from rider app
+    // Socket events keep live connection presence only.
+    // Persistent availability must be changed via /api/rider/toggle-online.
     socket.on('rider-online', async () => {
         let riderId = socket.data.riderId;
         if (!riderId) riderId = getSocketRiderIdFromToken(socket);
@@ -326,20 +352,12 @@ io.on('connection', (socket) => {
                 socket.join(`rider:${riderId}`);
             }
             riderHeartbeats.set(riderId, Date.now());
-            await Rider.findByIdAndUpdate(riderId, {
-                isOnline: true,
-                lastOnlineAt: new Date()
-            });
-            io.emit('rider_status_update', { riderId, isOnline: true });
-            scheduleOnlineRidersUpdate({ immediate: true });
         }
     });
 
     socket.on('rider-offline', async () => {
         const riderId = socket.data.riderId || getSocketRiderIdFromToken(socket);
         if (riderId) {
-            await Rider.findByIdAndUpdate(riderId, { isOnline: false, lastOnlineAt: null });
-            io.emit('rider_status_update', { riderId, isOnline: false });
             socket.leave(`rider:${riderId}`);
             // Detach this socket from rider live presence so offline state stays stable.
             const sockets = riderSocketMap.get(riderId);
@@ -353,7 +371,6 @@ io.on('connection', (socket) => {
                 socket.data.riderId = null;
             }
             riderHeartbeats.delete(riderId);
-            scheduleOnlineRidersUpdate({ immediate: true });
         }
     });
 
@@ -430,6 +447,11 @@ app.use(cors({
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+app.use((req, res, next) => {
+    console.log(`📡 ${req.method} ${req.originalUrl}`);
+    next();
+});
+
 // SECURITY: Prevent access to sensitive backend files and secrets
 app.use((req, res, next) => {
     const sensitivePaths = ['/node_modules', '/.env', '/Server', '/config', '/Controllers', '/models', '/Routes', '/utils'];
@@ -439,7 +461,7 @@ app.use((req, res, next) => {
     next();
 });
 
-// Middleware to attach the Socket.IO instance to the request object
+// Middleware to attach the Socket.IO instance to the request object  
 app.use((req, res, next) => {
     req.io = io;
     next();
@@ -528,18 +550,12 @@ app.post('/api/admin/create-order', createOrder);
 app.use('/api/admin', adminRoutes);
 app.use('/api/tracking', trackingRoutes);
 
-// Required tracking endpoints
-app.post('/create-order', createTrackingOrder);
-app.post('/accept-order', acceptOrder);
-app.post('/update-rider-location', updateRiderLocation);
-app.post('/pickup-order', pickupOrder);
-app.get('/track-order/:orderId', trackOrder);
-
 // Function to start the server
 const startServer = async () => {
     try {
         // 1. Connect to the database first
         await connectDB();
+        await reconcileRiderIndexes();
         await resetAllRidersOffline();
 
         // 2. Only start the server if the DB connection is successful
@@ -555,4 +571,4 @@ const startServer = async () => {
     }
 };
 
-startServer(); 
+startServer();   

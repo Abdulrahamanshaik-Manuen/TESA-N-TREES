@@ -360,7 +360,7 @@
                 status
             });
 
-            const payload = await api('/update-rider-location', {
+            const payload = await api('/api/tracking/update-rider-location', {
                 method: 'POST',
                 body: JSON.stringify({
                     orderId: state.orderId,
@@ -398,7 +398,7 @@
             const lat = position.coords.latitude;
             const lng = position.coords.longitude;
 
-            const payload = await api('/accept-order', {
+            const payload = await api('/api/tracking/accept-order', {
                 method: 'POST',
                 body: JSON.stringify({
                     orderId,
@@ -417,7 +417,7 @@
                 setMessage('No order selected', true);
                 return;
             }
-            const payload = await api('/pickup-order', {
+            const payload = await api('/api/tracking/pickup-order', {
                 method: 'POST',
                 body: JSON.stringify({ orderId: state.orderId })
             });

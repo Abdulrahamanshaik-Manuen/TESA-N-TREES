@@ -1043,6 +1043,7 @@
         const persistRiderToken = (token) => {
             const normalized = String(token || '').trim();
             if (!normalized) return;
+            currentToken = normalized;
             try {
                 sessionStorage.setItem(RIDER_AUTH_TOKEN_KEY, normalized);
             } catch (error) {
@@ -1050,6 +1051,7 @@
             }
         };
         const clearRiderToken = () => {
+            currentToken = null;
             try {
                 sessionStorage.removeItem(RIDER_AUTH_TOKEN_KEY);
             } catch (error) {
@@ -1156,8 +1158,8 @@
             const headers = { ...extraHeaders };
             const token = getStoredRiderToken() || currentToken;
             if (token) {
+                persistRiderToken(token);
                 headers.Authorization = `Bearer ${token}`;
-                currentToken = token;
             }
             return headers;
         }
@@ -1257,16 +1259,7 @@
             return Boolean(btn && btn.classList.contains('online'));
         }
 
-
-        // Initialize dashboard
-        window.onload = function () {
-            const tokenFromUrl = bootstrapRiderTokenFromUrl();
-            const bootToken = tokenFromUrl || getStoredRiderToken() || currentToken;
-            if (!bootToken) {
-                window.location.replace('/');
-                return;
-            }
-            // Token is tab-scoped; proceed with authenticated rider bootstrap.
+        function bootstrapRiderLocation() {
             startLocationTracking();
             getCurrentPosition({ enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 })
                 .then(async (position) => {
@@ -1284,12 +1277,39 @@
                 .catch(() => {
                     // Ignore one-time bootstrap failure; watchPosition keeps retrying.
                 });
-            ensureRiderSocket();
+        }
+
+        function bootstrapDashboardData() {
             loadRiderProfile();
-            loadDashboardStats();
-            loadOrders();
-            startRiderLiveRefresh();
+            setTimeout(() => {
+                loadDashboardStats();
+                loadOrders();
+            }, 0);
+            setTimeout(() => {
+                ensureRiderSocket();
+                bootstrapRiderLocation();
+                startRiderLiveRefresh();
+            }, 120);
+        }
+
+
+        // Initialize dashboard
+        window.onload = function () {
+            const tokenFromUrl = bootstrapRiderTokenFromUrl();
+            const bootToken = tokenFromUrl || getStoredRiderToken() || currentToken;
+            if (!bootToken) {
+                window.location.replace('/');
+                return;
+            }
+            // Token is tab-scoped; proceed with authenticated rider bootstrap.
             updateCurrentDate();
+            if (typeof window.requestAnimationFrame === 'function') {
+                window.requestAnimationFrame(() => {
+                    bootstrapDashboardData();
+                });
+            } else {
+                bootstrapDashboardData();
+            }
         };
 
         function queueRiderDataRefresh(delayMs = 120) {
@@ -1334,6 +1354,9 @@
             if (ordersContent) {
                 renderMessage(ordersContent, 'message error', message);
             }
+            setTimeout(() => {
+                window.location.replace('/');
+            }, 1200);
         }
 
         async function loadRiderProfile() {
@@ -1780,9 +1803,7 @@
 
             docTypes.forEach(doc => {
                 const uploaded = documents[doc.key];
-                const imageUrl = uploaded && /^https?:\/\//i.test(uploaded)
-                    ? uploaded
-                    : `/api/rider/documents/${doc.key}/${rider.id}`;
+                const imageUrl = typeof uploaded === 'string' ? uploaded : '';
                 const card = document.createElement('div');
                 card.style.border = '1px solid #ddd';
                 card.style.borderRadius = '8px';
@@ -1801,7 +1822,7 @@
                 status.textContent = uploaded ? '✅ Uploaded' : '❌ Not Uploaded';
                 card.appendChild(status);
 
-                if (uploaded) {
+                if (uploaded && imageUrl) {
                     card.appendChild(document.createElement('br'));
                     const img = document.createElement('img');
                     img.setAttribute('data-protected-src', imageUrl);
@@ -1937,7 +1958,7 @@
             }
 
             try {
-                const response = await authFetch('/api/rider/documents/upload', {
+                const response = await authFetch('/api/rider/documents', {
                     method: 'POST',
                     body: formData
                 });
@@ -1963,6 +1984,7 @@
             const newStatus = !isOnline;
 
             btn.disabled = true;
+            updateOnlineStatusUI(newStatus);
 
             try {
                 const response = await authFetch('/api/rider/toggle-online', {
@@ -1977,6 +1999,9 @@
                     updateOnlineStatusUI(data.isOnline);
                     if (riderSocket?.connected) {
                         riderSocket.emit(data.isOnline ? 'rider-online' : 'rider-offline');
+                    }
+                    if (riderData) {
+                        riderData.isOnline = data.isOnline;
                     }
                     queueRiderDataRefresh(0);
                 } else {
@@ -2105,7 +2130,7 @@
             }
 
             const endpoint = action === 'accept'
-                ? `/api/rider/accept/${dbOrderId}`
+                ? `/api/rider/orders/${dbOrderId}/accept`
                 : `/api/rider/reject/${dbOrderId}`;
 
             setIncomingActionButtons(true);
@@ -2113,7 +2138,7 @@
 
             try {
                 const response = await authFetch(endpoint, {
-                    method: 'PUT',
+                    method: action === 'accept' ? 'POST' : 'PUT',
                     headers: { 'Content-Type': 'application/json' }
                 });
 
@@ -2285,20 +2310,22 @@
         async function logout() {
             stopRiderLiveRefresh();
             stopLocationTracking();
-            clearRiderToken();
             if (riderSocket) {
                 riderSocket.disconnect();
                 riderSocket = null;
             }
-            try {
-                await fetch('/api/auth/logout', {
-                    method: 'POST',
-                    credentials: 'same-origin'
-                });
-            } catch (error) {
+            const logoutRequest = authFetch('/api/rider/logout', {
+                method: 'POST',
+                keepalive: true
+            }).catch((error) => {
                 console.warn('Logout request failed:', error);
+            });
+            clearRiderToken();
+            try {
+                window.location.replace('/');
+            } finally {
+                void logoutRequest;
             }
-            window.location.href = '/';
         }
 
         window.addEventListener('beforeunload', () => {

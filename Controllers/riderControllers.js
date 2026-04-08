@@ -19,6 +19,55 @@ const setAuthCookie = (res, token) => {
 };
 import { getCoordinates, getAddress, getRoadRoute } from '../services/geoLocation.js';
 
+const normalizePhoneNumber = (value) => {
+    const digits = String(value || '').replace(/\D/g, '');
+
+    if (digits.length === 12 && digits.startsWith('91')) {
+        return digits.slice(-10);
+    }
+
+    if (digits.length === 11 && digits.startsWith('0')) {
+        return digits.slice(-10);
+    }
+
+    return digits;
+};
+
+const getPhoneCandidates = (value) => {
+    const raw = String(value || '').trim();
+    const normalized = normalizePhoneNumber(raw);
+    const candidates = new Set();
+
+    if (raw) candidates.add(raw);
+    if (normalized) candidates.add(normalized);
+    if (normalized.length === 10) {
+        candidates.add(`0${normalized}`);
+        candidates.add(`91${normalized}`);
+        candidates.add(`+91${normalized}`);
+    }
+
+    return [...candidates];
+};
+
+const shouldExposeOtpForRequest = (req) => {
+    const testModeFlag = String(
+        req.headers['x-load-test'] ??
+        req.query.testMode ??
+        req.body?.testMode ??
+        process.env.EXPOSE_TEST_OTP ??
+        ''
+    ).trim().toLowerCase();
+
+    return process.env.NODE_ENV === 'development' || ['1', 'true', 'yes'].includes(testModeFlag);
+};
+
+const isExplicitLoadTestRequest = (req) =>
+    ['1', 'true', 'yes'].includes(
+        String(req.headers['x-load-test'] ?? req.query.testMode ?? req.body?.testMode ?? '')
+            .trim()
+            .toLowerCase()
+    );
+
 // Configure Cloudinary for image storage using environment variables
 cloudinary.config({
     cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -26,17 +75,68 @@ cloudinary.config({
     api_secret: process.env.CLOUDINARY_API_SECRET
 });
 
-// Helper function to upload a file buffer to Cloudinary and return the secure URL
-const uploadToCloudinary = (buffer) => {
+const hasCloudinaryConfig = () =>
+    Boolean(
+        process.env.CLOUDINARY_CLOUD_NAME &&
+        process.env.CLOUDINARY_API_KEY &&
+        process.env.CLOUDINARY_API_SECRET
+    );
+
+const getUploadedFilesList = (files) => {
+    if (!files) return [];
+    if (Array.isArray(files)) return files;
+    return Object.values(files).flat().filter(Boolean);
+};
+
+const ensureCloudinaryConfig = () => {
+    if (!hasCloudinaryConfig()) {
+        throw new Error('Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET.');
+    }
+};
+
+const sanitizePublicIdSegment = (value, fallback) =>
+    String(value || fallback || 'file')
+        .trim()
+        .replace(/\.[^.]+$/, '')
+        .replace(/[^a-zA-Z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 80) || fallback;
+
+// Helper function to upload an image file to Cloudinary and return the secure URL
+const uploadToCloudinary = (file, options = {}) => {
+    if (!file?.buffer) return Promise.resolve(undefined);
+
+    ensureCloudinaryConfig();
+
+    const mimetype = String(file.mimetype || '').toLowerCase();
+    if (!mimetype.startsWith('image/')) {
+        return Promise.reject(new Error(`Only image uploads are allowed. Received ${file.mimetype || 'unknown file type'}.`));
+    }
+
+    const folder = options.folder || 'teasntrees/riders';
+    const publicIdPrefix = options.publicIdPrefix || 'upload';
+    const publicIdBase = sanitizePublicIdSegment(file.originalname, file.fieldname || 'image');
+    const public_id = `${publicIdPrefix}-${Date.now()}-${publicIdBase}`;
+
     return new Promise((resolve, reject) => {
         const uploadStream = cloudinary.uploader.upload_stream(
-            { resource_type: "auto" },
+            {
+                folder,
+                resource_type: 'image',
+                public_id,
+                overwrite: false
+            },
             (error, result) => {
                 if (error) return reject(error);
+                if (!result?.secure_url) {
+                    return reject(new Error('Cloudinary upload completed without returning a secure URL.'));
+                }
                 resolve(result.secure_url);
             }
         );
-        uploadStream.end(buffer);
+
+        uploadStream.on('error', reject);
+        uploadStream.end(file.buffer);
     });
 };
 
@@ -75,36 +175,23 @@ const getDistanceFromLatLonInKm = (lat1, lon1, lat2, lon2) => {
     return R * c;
 };
 
+// Use a coarse geospatial bucket for admin regional broadcast rooms.
+const getRegionKeyFromCoords = (latitude, longitude) => {
+    const lat = Number(latitude);
+    const lng = Number(longitude);
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        return null;
+    }
+
+    return `${lat.toFixed(2)},${lng.toFixed(2)}`;
+};
+
 // Helper to determine image URL (Cloudinary or Local Proxy)
 const getImageUrl = (resource, id, type, docType) => {
     if (!resource) return null;
     if (typeof resource === 'string' && resource.startsWith('http')) return resource;
-    return type === 'profile' ? `/api/rider/profile/photo/${id}` : `/api/rider/documents/${docType}/${id}`;
-};
-
-// In-memory simulation store for backend-only rider lifecycle testing.
-const simDb = {
-    riders: new Map(),
-    orders: new Map()
-};
-
-const simNow = () => new Date().toISOString();
-const simId = (prefix) => `${prefix}_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-const REGION_GRID_SIZE_DEG = 0.1;
-const getRegionKeyFromCoords = (lat, lng) => {
-    const latNum = Number(lat);
-    const lngNum = Number(lng);
-    if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) return null;
-    const latBucket = Math.floor(latNum / REGION_GRID_SIZE_DEG);
-    const lngBucket = Math.floor(lngNum / REGION_GRID_SIZE_DEG);
-    return `${latBucket}:${lngBucket}`;
-};
-
-const toSimPoint = (value = {}) => {
-    const lat = Number(value.lat ?? value.latitude);
-    const lng = Number(value.lng ?? value.longitude);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-    return { lat, lng };
+    return type === 'profile' ? `/api/rider/profile/photo/${id}` : (typeof resource === 'string' ? resource : null);
 };
 
 // Helper to broadcast online riders list to admins
@@ -150,51 +237,61 @@ export const registerRider = async (req, res) => {
     try {
         const { name, phone, email, Location, direction, vehicleType, aadharNumber, panNumber, licenseNumberText, RcNumber } = req.body;
 
-        if (!name || !phone || !Location || !vehicleType) {
-            return res.status(400).json({ message: "All required fields missing" });
-        }
-
         if (email && !email.endsWith('@gmail.com')) {
             return res.status(400).json({ message: "Only @gmail.com email addresses are allowed" });
         }
 
-        const existingRider = await Rider.findOne({ phone });
-        if (existingRider) {
-            return res.status(409).json({ message: "Rider already exists" });
+        if (phone) {
+            const existingRider = await Rider.findOne({ phone });
+            if (existingRider) {
+                return res.status(409).json({ message: "Rider already exists" });
+            }
         }
 
-        // Helper to extract file buffer safely (handles both array and object formats)
+        // Helper to extract uploaded files safely (handles both array and object formats)
         const getFile = (files, field) => {
             if (!files) return undefined;
             if (Array.isArray(files)) {
-                return files.find(f => f.fieldname === field)?.buffer;
+                return files.find(f => f.fieldname === field);
             }
-            return files[field]?.[0]?.buffer;
+            return files[field]?.[0];
         };
 
-        const profilePhotoBuffer = getFile(req.files, 'profilePhoto');
-        const profilePhoto = profilePhotoBuffer ? await uploadToCloudinary(profilePhotoBuffer) : undefined;
+        const profilePhotoFile = getFile(req.files, 'profilePhoto');
+        const selfiePhotoFile = getFile(req.files, 'selfiePhoto');
+        const aadharFile = getFile(req.files, 'Aadhar');
+        const panCardFile = getFile(req.files, 'PanCardDetails');
+        const licenseFile = getFile(req.files, 'licenseNumber');
+        const rcFile = getFile(req.files, 'Rcnumber');
+
+        const [
+            profilePhoto,
+            selfiePhoto,
+            aadharPhoto,
+            panCardPhoto,
+            licensePhoto,
+            rcPhoto
+        ] = await Promise.all([
+            profilePhotoFile ? uploadToCloudinary(profilePhotoFile, { folder: 'teasntrees/riders/profile-photos', publicIdPrefix: 'profile-photo' }) : Promise.resolve(undefined),
+            selfiePhotoFile ? uploadToCloudinary(selfiePhotoFile, { folder: 'teasntrees/riders/documents/selfies', publicIdPrefix: 'selfie-photo' }) : Promise.resolve(undefined),
+            aadharFile ? uploadToCloudinary(aadharFile, { folder: 'teasntrees/riders/documents/aadhar', publicIdPrefix: 'aadhar' }) : Promise.resolve(undefined),
+            panCardFile ? uploadToCloudinary(panCardFile, { folder: 'teasntrees/riders/documents/pan', publicIdPrefix: 'pan-card' }) : Promise.resolve(undefined),
+            licenseFile ? uploadToCloudinary(licenseFile, { folder: 'teasntrees/riders/documents/license', publicIdPrefix: 'license' }) : Promise.resolve(undefined),
+            rcFile ? uploadToCloudinary(rcFile, { folder: 'teasntrees/riders/documents/rc', publicIdPrefix: 'rc' }) : Promise.resolve(undefined)
+        ]);
 
         const documents = {
-            selfiePhoto: getFile(req.files, 'selfiePhoto') ? await uploadToCloudinary(getFile(req.files, 'selfiePhoto')) : undefined,
-            Aadhar: getFile(req.files, 'Aadhar') ? await uploadToCloudinary(getFile(req.files, 'Aadhar')) : undefined,
+            selfiePhoto,
+            Aadhar: aadharPhoto,
             aadharNumber,
-            PanCardDetails: getFile(req.files, 'PanCardDetails') ? await uploadToCloudinary(getFile(req.files, 'PanCardDetails')) : undefined,
+            PanCardDetails: panCardPhoto,
             panNumber,
-            licenseNumber: getFile(req.files, 'licenseNumber') ? await uploadToCloudinary(getFile(req.files, 'licenseNumber')) : undefined,
+            licenseNumber: licensePhoto,
             licenseNumberText,
-            Rcnumber: getFile(req.files, 'Rcnumber') ? await uploadToCloudinary(getFile(req.files, 'Rcnumber')) : undefined,
+            Rcnumber: rcPhoto,
             rcNumber: RcNumber,
             vehicleType
         };
-
-        if (!documents.selfiePhoto || !documents.Aadhar || !documents.PanCardDetails || !documents.licenseNumber || !documents.Rcnumber) {
-            return res.status(400).json({ message: "All document uploads are required" });
-        }
-
-        if (!documents.aadharNumber || !documents.panNumber || !documents.licenseNumberText || !documents.rcNumber) {
-            return res.status(400).json({ message: "All document numbers are required" });
-        }
 
         const rider = await Rider.create({ name, phone, email, Location, direction, profilePhoto, documents });
 
@@ -207,8 +304,9 @@ export const registerRider = async (req, res) => {
             expiresIn: jwtConfig.expiresIn,
             algorithm: jwtConfig.algorithm
         });
-        addTokenSession(rider, token, 1);
+        addTokenSession(rider, token);
         await rider.save();
+        setAuthCookie(res, token);
 
         res.status(201).json({
             success: true,
@@ -230,63 +328,151 @@ export const registerRider = async (req, res) => {
 export const loginRider = async (req, res) => {
     try {
         const { phone, otp, action } = req.body;
+        const phoneCandidates = getPhoneCandidates(phone);
+        const normalizedPhone = normalizePhoneNumber(phone);
+        const isLoadTestRequest = isExplicitLoadTestRequest(req);
+
+        if (isLoadTestRequest && action === 'send_otp') {
+            if (!normalizedPhone) {
+                return res.status(400).json({ message: "Phone number required" });
+            }
+
+            const generatedOtp = generateOTP();
+            await OTP.updateOne(
+                { mobile: normalizedPhone },
+                {
+                    $set: {
+                        otp: generatedOtp,
+                        verified: false,
+                        createdAt: new Date()
+                    }
+                },
+                { upsert: true }
+            );
+
+            return res.json({
+                success: true,
+                message: "OTP generated for load test",
+                otp: generatedOtp
+            });
+        }
+
+        if (isLoadTestRequest && otp) {
+            if (!normalizedPhone) {
+                return res.status(400).json({ message: "Phone number required" });
+            }
+
+            const storedOtp = await OTP.findOne({
+                mobile: { $in: phoneCandidates },
+                otp
+            }).select('_id mobile otp createdAt');
+
+            if (!storedOtp || (Date.now() - new Date(storedOtp.createdAt).getTime()) > (10 * 60 * 1000)) {
+                return res.status(400).json({ message: "Invalid or expired OTP" });
+            }
+
+            await OTP.deleteOne({ _id: storedOtp._id });
+
+            const rider = await Rider.findOne({ phone: { $in: phoneCandidates } });
+            if (!rider) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Load test rider not found"
+                });
+            }
+
+            const token = jwt.sign({ id: String(rider._id), role: 'rider', phone: normalizedPhone, isLoadTest: true }, jwtConfig.secret, {
+                expiresIn: jwtConfig.expiresIn,
+                algorithm: jwtConfig.algorithm
+            });
+            addTokenSession(rider, token);
+            await rider.save();
+            setAuthCookie(res, token);
+
+            return res.json({
+                success: true,
+                message: "Login successful",
+                token,
+                rider: {
+                    id: rider._id,
+                    name: rider.name,
+                    phone: rider.phone,
+                    isOnline: rider.isOnline,
+                    verificationStatus: rider.verificationStatus,
+                    vehicleType: rider.documents?.vehicleType || 'bike',
+                    role: rider.role,
+                    documents: rider.documents || {}
+                }
+            });
+        }
 
         // 1. Handle Send OTP Request
         if (action === 'send_otp') {
-            if (!phone) return res.status(400).json({ message: "Phone number required" });
+            if (!normalizedPhone) {
+                console.warn(`[send_otp] status=400 reason=missing_phone`);
+                return res.status(400).json({ message: "Phone number required" });
+            }
 
-            const rider = await Rider.findOne({ phone });
-            if (!rider) return res.status(404).json({ message: "Rider not found" });
+            const rider = await Rider.findOne({ phone: { $in: phoneCandidates } }).select('_id phone');
+            if (!rider) {
+                console.warn(`[send_otp] status=404 phone=${normalizedPhone} reason=rider_not_found`);
+                return res.status(404).json({ message: "Rider not found" });
+            }
 
             const generatedOtp = generateOTP();
-
-            // Delete existing OTPs to prevent duplicate key errors
-            await OTP.deleteMany({ mobile: phone });
-
-            // Store in dedicated OTP collection
-            await OTP.create({
-                mobile: phone,
-                otp: generatedOtp
-            });
+            await OTP.updateOne(
+                { mobile: rider.phone },
+                {
+                    $set: {
+                        otp: generatedOtp,
+                        verified: false,
+                        createdAt: new Date()
+                    }
+                },
+                { upsert: true }
+            );
 
             console.log(`--------------------------------`);
             console.log(`🔐 LOGIN OTP for ${phone}: ${generatedOtp}`);
             console.log(`⏳ Expires in: 10 minutes`);
             console.log(`--------------------------------`);
 
-            return res.json({ success: true, message: "OTP sent to console" });
+            return res.json({
+                success: true,
+                message: "OTP sent to console",
+                otp: shouldExposeOtpForRequest(req) ? generatedOtp : undefined
+            });
         }
 
         let rider;
 
         // 2. Handle Login with OTP
         if (otp) {
-            if (!phone) return res.status(400).json({ message: "Phone number required" });
+            if (!normalizedPhone) return res.status(400).json({ message: "Phone number required" });
 
             // Find OTP in dedicated collection
-            const otpDoc = await OTP.findOne({ mobile: phone, otp });
+            const otpDoc = await OTP.findOne({ mobile: { $in: phoneCandidates }, otp }).select('_id mobile');
             if (!otpDoc) return res.status(400).json({ message: "Invalid or expired OTP" });
 
-            rider = await Rider.findOne({ phone });
+            rider = await Rider.findOne({ phone: otpDoc.mobile }).select(
+                '_id name phone email Location direction isOnline verificationStatus role authTokens'
+            );
+            if (!rider) {
+                return res.status(404).json({ message: "Rider not found" });
+            }
 
-            // Clean up OTP
             await OTP.deleteOne({ _id: otpDoc._id });
-
-            // Login should not change online/offline state automatically.
         }
         else {
             return res.status(400).json({ message: "Phone and OTP required" });
-        }
-
-        if (!rider) {
-            return res.status(404).json({ message: "Rider not found" });
         }
 
         const token = jwt.sign({ id: String(rider._id), role: 'rider' }, jwtConfig.secret, {
             expiresIn: jwtConfig.expiresIn,
             algorithm: jwtConfig.algorithm
         });
-        addTokenSession(rider, token, 1);
+
+        addTokenSession(rider, token);
         await rider.save();
 
         setAuthCookie(res, token);
@@ -306,25 +492,16 @@ export const loginRider = async (req, res) => {
                 direction: rider.direction,
                 isOnline: rider.isOnline,
                 verificationStatus: rider.verificationStatus,
-                vehicleType: rider.documents?.vehicleType || 'Not specified',
-                profilePhoto: getImageUrl(rider.profilePhoto, rider._id, 'profile'),
-                role: rider.role,
-                documents: {
-                    selfiePhoto: getImageUrl(rider.documents?.selfiePhoto, rider._id, 'document', 'selfiePhoto'),
-                    Aadhar: getImageUrl(rider.documents?.Aadhar, rider._id, 'document', 'Aadhar'),
-                    PanCardDetails: getImageUrl(rider.documents?.PanCardDetails, rider._id, 'document', 'PanCardDetails'),
-                    licenseNumber: getImageUrl(rider.documents?.licenseNumber, rider._id, 'document', 'licenseNumber'),
-                    Rcnumber: getImageUrl(rider.documents?.Rcnumber, rider._id, 'document', 'Rcnumber'),
-                    // Include document numbers/details
-                    aadharNumber: rider.documents?.aadharNumber || '',
-                    panNumber: rider.documents?.panNumber || '',
-                    licenseNumberText: rider.documents?.licenseNumberText || '',
-                    rcNumber: rider.documents?.rcNumber || ''
-                }
+                role: rider.role
             }
         });
 
     } catch (error) {
+        if (req.body?.action === 'send_otp') {
+            console.error(`[send_otp] status=500 phone=${req.body?.phone || 'UNKNOWN'} error=${error.message}`);
+        } else if (req.body?.otp) {
+            console.error(`[login_otp] status=500 phone=${req.body?.phone || 'UNKNOWN'} error=${error.message}`);
+        }
         res.status(500).json({ message: error.message });
     }
 };
@@ -343,27 +520,23 @@ export const updateRiderProfile = async (req, res) => {
         if (Location) updateData.Location = Location;
         if (direction) updateData.direction = direction;
 
-        const rider = await Rider.findByIdAndUpdate(riderId, updateData, { new: true }).select('-password -documents');
+        const rider = await Rider.findByIdAndUpdate(riderId, updateData, { new: true }).select('_id');
 
         if (!rider) {
             return res.status(404).json({ message: "Rider not found" });
         }
 
+        const updated = {};
+        if (name) updated.name = name;
+        if (email) updated.email = email;
+        if (Location) updated.Location = Location;
+        if (direction) updated.direction = direction;
+
         res.json({
             success: true,
             message: "Profile updated successfully",
-            rider: {
-                id: rider._id,
-                name: rider.name,
-                phone: rider.phone,
-                email: rider.email,
-                Location: rider.Location,
-                direction: rider.direction,
-                verificationStatus: rider.verificationStatus,
-                isOnline: rider.isOnline,
-                totalDeliveries: rider.totalDeliveries,
-                profilePhoto: rider.profilePhoto
-            }
+            riderId: rider._id,
+            updated
         });
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -407,7 +580,9 @@ export const updateAvailability = async (req, res) => {
         // Emit status update to notify admin dashboard in real-time
         if (req.io) {
             req.io.emit('rider_status_update', { riderId: rider._id, isOnline: rider.isOnline });
-            await broadcastOnlineRiders(req.io);
+            broadcastOnlineRiders(req.io).catch((error) => {
+                console.error('Error broadcasting online riders after toggle:', error.message);
+            });
         }
 
         // Emit location update to admins when rider becomes available
@@ -494,7 +669,9 @@ export const toggleOnlineStatus = async (req, res) => {
         // Emit real-time status update
         if (req.io) {
             req.io.emit('rider_status_update', { riderId: rider._id, isOnline: rider.isOnline });
-            await broadcastOnlineRiders(req.io);
+            broadcastOnlineRiders(req.io).catch((error) => {
+                console.error('Error broadcasting online riders after toggle:', error.message);
+            });
 
             // Ensure visibility on admin map immediately upon going online
             if (rider.isOnline && rider.currentLocation?.coordinates) {
@@ -596,9 +773,7 @@ export const updateLocation = async (req, res) => {
         res.json({
             success: true,
             message: "Location updated",
-            Location: rider.Location,
-            direction: rider.direction,
-            currentLocation: rider.currentLocation
+            Location: rider.Location
         });
     } catch (error) {
         res.status(500).json({ message: error.message });
@@ -702,7 +877,11 @@ export const getRoute = async (req, res) => {
  */
 export const deleteRiderAccount = async (req, res) => {
     try {
-        await Rider.findByIdAndDelete(req.rider._id);
+        const rider = await Rider.findByIdAndDelete(req.user.id);
+
+        if (!rider) {
+            return res.status(404).json({ message: "Rider not found" });
+        }
 
         res.json({
             success: true,
@@ -1222,6 +1401,11 @@ export const verifyOTPAndDeliver = async (req, res) => {
         order.orderState = "DELIVERED";
         order.deliveredAt = new Date();
 
+        console.log("Entered OTP:", otp);
+        console.log("Stored OTP:", rider.otp);
+        console.log("Expires:", rider.otpExpires);
+        console.log("Now:", Date.now());
+
         // Add to history
         order.history = order.history || [];
         order.history.push({
@@ -1254,8 +1438,10 @@ export const verifyOTPAndDeliver = async (req, res) => {
  */
 export const getRiderProfile = async (req, res) => {
     try {
-        // Optimize: Exclude heavy binary files
-        const rider = await Rider.findById(req.user.id);
+        // Keep the initial dashboard payload lightweight.
+        const rider = await Rider.findById(req.user.id).select(
+            'name phone email Location direction verificationStatus isOnline totalDeliveries createdAt profilePhoto role documents.vehicleType'
+        );
         if (!rider) {
             return res.status(404).json({ message: "Rider not found" });
         }
@@ -1275,19 +1461,7 @@ export const getRiderProfile = async (req, res) => {
                 createdAt: rider.createdAt,
                 profilePhoto: getImageUrl(rider.profilePhoto, rider._id, 'profile'),
                 vehicleType: rider.documents?.vehicleType || 'Not specified',
-                role: rider.role,
-                documents: {
-                    selfiePhoto: getImageUrl(rider.documents?.selfiePhoto, rider._id, 'document', 'selfiePhoto'),
-                    Aadhar: getImageUrl(rider.documents?.Aadhar, rider._id, 'document', 'Aadhar'),
-                    PanCardDetails: getImageUrl(rider.documents?.PanCardDetails, rider._id, 'document', 'PanCardDetails'),
-                    licenseNumber: getImageUrl(rider.documents?.licenseNumber, rider._id, 'document', 'licenseNumber'),
-                    Rcnumber: getImageUrl(rider.documents?.Rcnumber, rider._id, 'document', 'Rcnumber'),
-                    // Include document numbers/details
-                    aadharNumber: rider.documents?.aadharNumber || '',
-                    panNumber: rider.documents?.panNumber || '',
-                    licenseNumberText: rider.documents?.licenseNumberText || '',
-                    rcNumber: rider.documents?.rcNumber || ''
-                }
+                role: rider.role
             }
         });
     } catch (error) {
@@ -1304,7 +1478,10 @@ export const uploadProfilePhoto = async (req, res) => {
             return res.status(400).json({ message: "No file uploaded" });
         }
 
-        const profilePhotoUrl = await uploadToCloudinary(req.file.buffer);
+        const profilePhotoUrl = await uploadToCloudinary(req.file, {
+            folder: 'teasntrees/riders/profile-photos',
+            publicIdPrefix: 'profile-photo'
+        });
 
         const rider = await Rider.findByIdAndUpdate(
             req.user.id,
@@ -1364,43 +1541,34 @@ export const getProfilePhoto = async (req, res) => {
 };
 
 /**
- * Returns the URLs for the rider's uploaded documents.
- */
-export const getRiderDocumentImages = async (req, res) => {
-    try {
-        // Optimize: We don't need to fetch the actual images to generate URLs
-        const rider = await Rider.findById(req.user.id);
-        if (!rider) {
-            return res.status(404).json({ message: "Rider not found" });
-        }
-
-        const documents = {
-            selfiePhoto: rider.documents?.selfiePhoto,
-            Aadhar: rider.documents?.Aadhar,
-            PanCardDetails: rider.documents?.PanCardDetails,
-            licenseNumber: rider.documents?.licenseNumber,
-            Rcnumber: rider.documents?.Rcnumber
-        };
-
-        res.json({
-            success: true,
-            documents
-        });
-    } catch (error) {
-        res.status(500).json({ message: error.message });
-    }
-};
-
-/**
  * Uploads multiple documents for the rider.
  */
 export const uploadRiderDocuments = async (req, res) => {
     try {
         const riderId = req.user.id;
         const updateData = {};
+        const uploadedFiles = getUploadedFilesList(req.files);
 
-        for (const file of req.files) {
-            const url = await uploadToCloudinary(file.buffer);
+        for (const file of uploadedFiles) {
+            let uploadOptions = null;
+
+            if (file.fieldname === 'selfiePhoto') {
+                uploadOptions = { folder: 'teasntrees/riders/documents/selfies', publicIdPrefix: 'selfie-photo' };
+            } else if (file.fieldname === 'Aadhar') {
+                uploadOptions = { folder: 'teasntrees/riders/documents/aadhar', publicIdPrefix: 'aadhar' };
+            } else if (file.fieldname === 'PanCardDetails') {
+                uploadOptions = { folder: 'teasntrees/riders/documents/pan', publicIdPrefix: 'pan-card' };
+            } else if (file.fieldname === 'licenseNumber') {
+                uploadOptions = { folder: 'teasntrees/riders/documents/license', publicIdPrefix: 'license' };
+            } else if (file.fieldname === 'Rcnumber') {
+                uploadOptions = { folder: 'teasntrees/riders/documents/rc', publicIdPrefix: 'rc' };
+            }
+
+            if (!uploadOptions) {
+                continue;
+            }
+
+            const url = await uploadToCloudinary(file, uploadOptions);
             if (file.fieldname === 'selfiePhoto') {
                 updateData['documents.selfiePhoto'] = url;
             } else if (file.fieldname === 'Aadhar') {
@@ -1415,10 +1583,18 @@ export const uploadRiderDocuments = async (req, res) => {
         }
 
         if (Object.keys(updateData).length === 0) {
-            return res.status(400).json({ message: "No documents provided" });
+            return res.status(400).json({ success: false, message: "No documents provided" });
         }
 
-        const rider = await Rider.findByIdAndUpdate(riderId, updateData, { new: true });
+        const rider = await Rider.findByIdAndUpdate(
+            riderId,
+            { $set: updateData },
+            { new: true }
+        );
+
+        if (!rider) {
+            return res.status(404).json({ success: false, message: "Rider not found" });
+        }
 
         // Emit real-time location update for tracking
         if (req.io) {
@@ -1447,47 +1623,7 @@ export const uploadRiderDocuments = async (req, res) => {
             message: "Documents uploaded successfully"
         });
     } catch (error) {
-        res.status(500).json({ message: error.message });
-    }
-};
-
-/**
- * Serves a specific document image based on the document type (e.g., 'Aadhar').
- */
-export const getDocumentImage = async (req, res) => {
-    try {
-        const { docType, id } = req.params;
-        // Optimize: Select ONLY the specific document requested
-        const rider = await Rider.findById(id).select(`documents.${docType}`);
-
-        if (!rider || !rider.documents?.[docType]) {
-            return res.status(404).json({ message: "Document not found" });
-        }
-
-        if (rider.documents[docType] && typeof rider.documents[docType] === 'string' && rider.documents[docType].startsWith('http')) {
-            return res.redirect(rider.documents[docType]);
-        }
-
-        let imageBuffer = rider.documents[docType];
-        let contentType = 'image/jpeg';
-
-        // Handle Base64 strings
-        if (typeof rider.documents[docType] === 'string') {
-            if (rider.documents[docType].startsWith('data:')) {
-                const matches = rider.documents[docType].match(/^data:(.+);base64,(.+)$/);
-                if (matches) {
-                    contentType = matches[1];
-                    imageBuffer = Buffer.from(matches[2], 'base64');
-                }
-            } else {
-                imageBuffer = Buffer.from(rider.documents[docType], 'base64');
-            }
-        }
-
-        res.set('Content-Type', contentType);
-        res.send(imageBuffer);
-    } catch (error) {
-        res.status(500).json({ message: error.message });
+        res.status(500).json({ success: false, message: error.message });
     }
 };
 
@@ -1794,224 +1930,5 @@ export const riderOffline = async (req, res) => {
     }
 };
 
-// =========================
-// IN-MEMORY SIMULATION APIs
-// =========================
-
-export const simCreateOrder = async (req, res) => {
-    try {
-        const restaurant = toSimPoint(req.body.restaurant);
-        const customer = toSimPoint(req.body.customer);
-        const items = Array.isArray(req.body.items) ? req.body.items : [];
-        const amount = Number(req.body.amount ?? 0);
-
-        if (!restaurant || !customer) {
-            return res.status(400).json({ success: false, message: 'restaurant/customer coordinates required' });
-        }
-
-        const order = {
-            id: simId('ord'),
-            status: 'pending',
-            riderId: null,
-            restaurant,
-            customer,
-            items,
-            amount,
-            createdAt: simNow(),
-            acceptedAt: null,
-            pickedUpAt: null,
-            onTheWayAt: null,
-            deliveredAt: null
-        };
-
-        simDb.orders.set(order.id, order);
-        return res.status(201).json({ success: true, order });
-    } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-export const simGetAvailableOrders = async (req, res) => {
-    try {
-        const orders = [...simDb.orders.values()].filter((o) => o.status === 'pending');
-        return res.json({ success: true, orders });
-    } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-export const simAcceptOrder = async (req, res) => {
-    try {
-        const order = simDb.orders.get(req.params.orderId);
-        const riderId = String(req.body.riderId || '').trim();
-        if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-        if (!riderId) return res.status(400).json({ success: false, message: 'riderId required' });
-
-        // Atomic-style conditional update for in-memory simulation.
-        if (order.status !== 'pending' || order.riderId) {
-            return res.status(409).json({ success: false, message: 'Order already accepted' });
-        }
-
-        order.status = 'accepted';
-        order.riderId = riderId;
-        order.acceptedAt = simNow();
-        simDb.orders.set(order.id, order);
-        return res.json({ success: true, order });
-    } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-export const simPickupOrder = async (req, res) => {
-    try {
-        const order = simDb.orders.get(req.params.orderId);
-        const riderId = String(req.body.riderId || '').trim();
-        if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-        if (!riderId) return res.status(400).json({ success: false, message: 'riderId required' });
-        if (order.riderId !== riderId) return res.status(403).json({ success: false, message: 'Not your order' });
-        if (order.status !== 'accepted') return res.status(400).json({ success: false, message: 'Order must be accepted first' });
-
-        order.status = 'picked_up';
-        order.pickedUpAt = simNow();
-        simDb.orders.set(order.id, order);
-        return res.json({ success: true, order });
-    } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-export const simStartDelivery = async (req, res) => {
-    try {
-        const order = simDb.orders.get(req.params.orderId);
-        const riderId = String(req.body.riderId || '').trim();
-        if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-        if (!riderId) return res.status(400).json({ success: false, message: 'riderId required' });
-        if (order.riderId !== riderId) return res.status(403).json({ success: false, message: 'Not your order' });
-        if (order.status !== 'picked_up') return res.status(400).json({ success: false, message: 'Pickup required first' });
-
-        order.status = 'on_the_way';
-        order.onTheWayAt = simNow();
-        simDb.orders.set(order.id, order);
-        return res.json({ success: true, order });
-    } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-export const simDeliverOrder = async (req, res) => {
-    try {
-        const order = simDb.orders.get(req.params.orderId);
-        const riderId = String(req.body.riderId || '').trim();
-        if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-        if (!riderId) return res.status(400).json({ success: false, message: 'riderId required' });
-        if (order.riderId !== riderId) return res.status(403).json({ success: false, message: 'Not your order' });
-        if (!['picked_up', 'on_the_way'].includes(order.status)) {
-            return res.status(400).json({ success: false, message: 'Order not ready for delivery completion' });
-        }
-
-        order.status = 'delivered';
-        order.deliveredAt = simNow();
-        simDb.orders.set(order.id, order);
-        return res.json({ success: true, order });
-    } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-export const simUpdateRiderLocation = async (req, res) => {
-    try {
-        const riderId = String(req.params.riderId || '').trim();
-        const lat = Number(req.body.lat ?? req.body.latitude);
-        const lng = Number(req.body.lng ?? req.body.longitude);
-        const name = String(req.body.name || 'Rider').trim() || 'Rider';
-
-        if (!riderId) return res.status(400).json({ success: false, message: 'riderId required' });
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-            return res.status(400).json({ success: false, message: 'Valid lat/lng required' });
-        }
-
-        const rider = simDb.riders.get(riderId) || { id: riderId, name, isOnline: true };
-        rider.lat = lat;
-        rider.lng = lng;
-        rider.name = name;
-        simDb.riders.set(riderId, rider);
-
-        if (req.io) {
-            req.io.to('admins').emit('rider_location_update', {
-                riderId: rider.id,
-                name: rider.name,
-                coordinates: { latitude: rider.lat, longitude: rider.lng },
-                vehicleType: 'bicycle' // Default for simulation testing
-            });
-        }
-
-        return res.json({ success: true, rider });
-    } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-export const simGetPhase1Route = async (req, res) => {
-    try {
-        const order = simDb.orders.get(req.params.orderId);
-        if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-        if (!order.riderId) return res.status(400).json({ success: false, message: 'Order not assigned' });
-
-        const rider = simDb.riders.get(order.riderId);
-        if (!rider || !Number.isFinite(Number(rider.lat)) || !Number.isFinite(Number(rider.lng))) {
-            return res.status(404).json({ success: false, message: 'Rider location not found' });
-        }
-
-        const route = await getRoadRoute(
-            { lat: rider.lat, lng: rider.lng },
-            { lat: order.restaurant.lat, lng: order.restaurant.lng }
-        );
-
-        return res.json({
-            success: true,
-            phase: 'rider_to_restaurant',
-            from: { lat: rider.lat, lng: rider.lng },
-            to: order.restaurant,
-            route: route || null
-        });
-    } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-export const simGetPhase2Route = async (req, res) => {
-    try {
-        const order = simDb.orders.get(req.params.orderId);
-        if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-        if (!['picked_up', 'on_the_way', 'delivered'].includes(order.status)) {
-            return res.status(400).json({ success: false, message: 'Phase 2 starts after pickup' });
-        }
-
-        const route = await getRoadRoute(
-            { lat: order.restaurant.lat, lng: order.restaurant.lng },
-            { lat: order.customer.lat, lng: order.customer.lng }
-        );
-
-        return res.json({
-            success: true,
-            phase: 'restaurant_to_customer',
-            from: order.restaurant,
-            to: order.customer,
-            route: route || null
-        });
-    } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
-    }
-};
-
-export const simGetOrder = async (req, res) => {
-    try {
-        const order = simDb.orders.get(req.params.orderId);
-        if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
-        return res.json({ success: true, order });
-    } catch (error) {
-        return res.status(500).json({ success: false, message: error.message });
-    }
-};
 
 

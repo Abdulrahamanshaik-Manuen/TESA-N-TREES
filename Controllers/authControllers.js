@@ -7,7 +7,7 @@ import Admin from '../models/admin.js';
 import { generateCustomOTP as generateOTP } from '../utils/otpGenerator.js';
 import { generateToken } from '../utils/generateToken.js';
 import otpConfig from '../config/otp.js';
-import { addTokenSession, removeTokenSession, hashToken } from '../utils/tokenSession.js';
+import { addTokenSession, hashToken } from '../utils/tokenSession.js';
 
 // Local validation and sanitization helpers used by auth flows
 const isValidMobile = (mobile) => /^[6-9]\d{9}$/.test(String(mobile || '').trim());
@@ -348,24 +348,20 @@ const logout = async (req, res) => {
     const token = getTokenFromRequest(req);
     if (token) {
         const tokenHash = hashToken(token);
-        const [user, rider, admin] = await Promise.all([
-            User.findOne({ 'authTokens.tokenHash': tokenHash }),
-            Rider.findOne({ 'authTokens.tokenHash': tokenHash }),
-            Admin.findOne({ 'authTokens.tokenHash': tokenHash })
+        await Promise.all([
+            User.updateOne(
+                { 'authTokens.tokenHash': tokenHash },
+                { $pull: { authTokens: { tokenHash } } }
+            ),
+            Rider.updateOne(
+                { 'authTokens.tokenHash': tokenHash },
+                { $pull: { authTokens: { tokenHash } } }
+            ),
+            Admin.updateOne(
+                { 'authTokens.tokenHash': tokenHash },
+                { $pull: { authTokens: { tokenHash } } }
+            )
         ]);
-
-        if (user) {
-            removeTokenSession(user, token);
-            await user.save();
-        }
-        if (rider) {
-            removeTokenSession(rider, token);
-            await rider.save();
-        }
-        if (admin) {
-            removeTokenSession(admin, token);
-            await admin.save();
-        }
     }
 
     res.clearCookie('token', {

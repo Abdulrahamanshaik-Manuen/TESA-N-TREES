@@ -210,17 +210,17 @@
                                 <span id="placeholderText" style="color:#999; font-size: 0.8rem;">No Photo</span>
                                 <img src="" id="profileImg">
                             </div>
-                            <input type="file" name="profilePhoto" accept="image/*" required
+                            <input type="file" name="profilePhoto" accept="image/*"
                                 onchange="showProfilePreview(this)" style="max-width: 250px;">
                         </div>
 
                         <div class="form-group">
                             <label>Full Name</label>
-                            <input type="text" name="name" placeholder="John Doe" required>
+                            <input type="text" name="name" placeholder="John Doe">
                         </div>
                         <div class="form-group">
                             <label>Phone Number</label>
-                            <input type="tel" name="phone" placeholder="9876543210" required>
+                            <input type="tel" name="phone" placeholder="9876543210">
                         </div>
                         <div class="form-group">
                             <label>Email Address</label>
@@ -228,12 +228,11 @@
                         </div>
                         <div class="form-group full">
                             <label>Work Location (Area/City)</label>
-                            <textarea name="Location" rows="2" placeholder="e.g. Lucknow, Hazratganj"
-                                required></textarea>
+                            <textarea name="Location" rows="2" placeholder="e.g. Lucknow, Hazratganj"></textarea>
                         </div>
                         <div class="form-group full">
                             <label>Vehicle Type</label>
-                            <select name="vehicleType" required>
+                            <select name="vehicleType">
                                 <option value="bike">Bike (Petrol)</option>
                                 <option value="ebike">Electric Bike</option>
                                 <option value="scooter">Scooter</option>
@@ -243,7 +242,7 @@
                         <div class="form-group">
                             <label>Selfie with ID</label>
                             <div class="file-input-wrapper">
-                                <input type="file" name="selfiePhoto" accept="image/*" required
+                                <input type="file" name="selfiePhoto" accept="image/*"
                                     onchange="showDocPreview(this, 'selfiePreview')">
                             </div>
                             <div id="selfiePreview" class="preview-container"><img src="" alt="Selfie"></div>
@@ -252,10 +251,10 @@
                         <div class="form-group">
                             <label>Aadhar Card (Photo & Number)</label>
                             <div class="file-input-wrapper">
-                                <input type="file" name="Aadhar" accept="image/*" required
+                                <input type="file" name="Aadhar" accept="image/*"
                                     onchange="showDocPreview(this, 'aadharPreview')">
                             </div>
-                            <input type="text" name="aadharNumber" placeholder="12-Digit Aadhar Number" required
+                            <input type="text" name="aadharNumber" placeholder="12-Digit Aadhar Number"
                                 maxlength="12">
                             <div id="aadharPreview" class="preview-container">
                                 <img src="" alt="Aadhar">
@@ -265,10 +264,10 @@
                         <div class="form-group">
                             <label>PAN Card (Photo & Number)</label>
                             <div class="file-input-wrapper">
-                                <input type="file" name="PanCardDetails" accept="image/*" required
+                                <input type="file" name="PanCardDetails" accept="image/*"
                                     onchange="showDocPreview(this, 'panPreview')">
                             </div>
-                            <input type="text" name="panNumber" placeholder="Enter PAN Card Number" required
+                            <input type="text" name="panNumber" placeholder="Enter PAN Card Number"
                                 style="text-transform: uppercase;">
                             <div id="panPreview" class="preview-container"><img src="" alt="PAN"></div>
                         </div>
@@ -276,20 +275,20 @@
                         <div class="form-group">
                             <label>Driving License (Photo & Number)</label>
                             <div class="file-input-wrapper">
-                                <input type="file" name="licenseNumber" accept="image/*" required
+                                <input type="file" name="licenseNumber" accept="image/*"
                                     onchange="showDocPreview(this, 'licensePreview')">
                             </div>
-                            <input type="text" name="licenseNumberText" placeholder="Enter License Number" required>
+                            <input type="text" name="licenseNumberText" placeholder="Enter License Number">
                             <div id="licensePreview" class="preview-container"><img src="" alt="License"></div>
                         </div>
 
                         <div class="form-group full">
                             <label>RC (Registration Certificate Photo & Number)</label>
                             <div class="file-input-wrapper">
-                                <input type="file" name="Rcnumber" accept="image/*" required
+                                <input type="file" name="Rcnumber" accept="image/*"
                                     onchange="showDocPreview(this, 'rcPreview')">
                             </div>
-                            <input type="text" name="RcNumber" placeholder="Enter Vehicle RC Number" required
+                            <input type="text" name="RcNumber" placeholder="Enter Vehicle RC Number"
                                 style="text-transform: uppercase;">
                             <div id="rcPreview" class="preview-container"><img src="" alt="RC Book"></div>
                         </div>
@@ -498,6 +497,7 @@
             const phone = document.getElementById('loginPhone').value;
             const otp = document.getElementById('loginOtp').value;
             const messageDiv = document.getElementById('loginMessage');
+            const loginBtn = document.getElementById('loginBtn');
 
             // Rider auth uses per-tab sessionStorage token (Bearer auth).
 
@@ -506,7 +506,8 @@
                 return;
             }
 
-            // no client-side token to clear
+            loginBtn.innerText = "Verifying...";
+            loginBtn.disabled = true;
 
             try {
                 const response = await fetch('/api/rider/login', {
@@ -521,26 +522,33 @@
                 if (response.ok) {
                     if (!result.token) {
                         messageDiv.innerHTML = `<div class="message error">Login succeeded but no session token was returned. Please try again.</div>`;
+                        loginBtn.innerText = "Verify & Login";
+                        loginBtn.disabled = false;
                         return;
                     }
 
                     messageDiv.innerHTML = `<div class="message success">${result.message}</div>`;
+                    loginBtn.innerText = "Opening dashboard...";
                     try {
+                        sessionStorage.removeItem('rider_auth_token');
                         sessionStorage.setItem('rider_auth_token', String(result.token));
                     } catch (error) {
                         messageDiv.innerHTML = `<div class="message error">Unable to store rider session in this tab. Please enable session storage and try again.</div>`;
+                        loginBtn.innerText = "Verify & Login";
+                        loginBtn.disabled = false;
                         return;
                     }
 
-                    setTimeout(() => {
-                        const rt = encodeURIComponent(String(result.token));
-                        window.location.href = `/riderDashboard?rt=${rt}`;
-                    }, 1000);
+                    window.location.replace('/riderDashboard');
                 } else {
                     messageDiv.innerHTML = `<div class="message error">${result.message}</div>`;
+                    loginBtn.innerText = "Verify & Login";
+                    loginBtn.disabled = false;
                 }
             } catch (error) {
                 messageDiv.innerHTML = `<div class="message error">Network error. Please try again.</div>`;
+                loginBtn.innerText = "Verify & Login";
+                loginBtn.disabled = false;
             }
         }
 

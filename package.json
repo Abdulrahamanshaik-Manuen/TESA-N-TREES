@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node Server/server.js",
     "dev": "node --watch Server/server.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "test:realtime": "node performance/realtime-check.js"
   },
   "repository": {
     "type": "git",
@@ -33,6 +34,7 @@
     "node-fetch": "^3.3.2",
     "node-geocoder": "^4.4.1",
     "nodemon": "^3.1.14",
-    "socket.io": "^4.8.3"
+    "socket.io": "^4.8.3",
+    "socket.io-client": "^4.8.3"
   }
 }
