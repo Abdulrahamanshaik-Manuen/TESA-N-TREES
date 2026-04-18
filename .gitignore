@@ -4,3 +4,21 @@ node_modules/
 .env.local
 .env.development
 .env.test
+# Node modules (VERY IMPORTANT)
+node_modules/
+
+# Environment variables (secrets)
+.env
+
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Build folders
+dist/
+build/

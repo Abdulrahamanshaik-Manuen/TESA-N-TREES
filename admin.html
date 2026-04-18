@@ -56,10 +56,7 @@
         let riderClusterLayer = null;
         const riderMarkers = new Map();
         const pickupMarkers = new Map();
-        let mapReloadTimer = null;
         let riderUpdateFlushTimer = null;
-        let adminRiderSyncInterval = null;
-        const ADMIN_RIDER_SYNC_INTERVAL_MS = 5000;
         let liveOnlineRiderIds = new Set();
         const riderLastSeenAt = new Map();
         const LIVE_RIDER_TTL_MS = 90000;
@@ -160,7 +157,6 @@
         socket.on('connect', () => {
             socket.emit('register_admin');
             socket.emit('admin_request_online_riders');
-            scheduleRidersReload();
             addOrderEvent('Connected to live order channel');
         });
 
@@ -207,7 +203,6 @@
                     removeRiderMarker(riderId);
                 }
             }
-            scheduleRidersReload();
         });
 
         socket.on('online_riders_update', (payload = {}) => {
@@ -253,31 +248,12 @@
                 });
                 refreshRiderMapCounts();
             }
-            scheduleRidersReload();
         });
 
         socket.on('new_rider_registered', () => {
             if (socket.connected) {
                 socket.emit('admin_request_online_riders');
             }
-            scheduleRidersReload();
-        });
-
-        function scheduleRidersReload() {
-            if (mapReloadTimer) clearTimeout(mapReloadTimer);
-            mapReloadTimer = setTimeout(() => {
-                loadAllRidersMapData();
-            }, 250);
-        }
-
-        function startAdminRiderLiveSync() {
-            if (adminRiderSyncInterval) return;
-            adminRiderSyncInterval = setInterval(() => {
-                if (socket.connected) {
-                    socket.emit('admin_request_online_riders');
-                }
-                scheduleRidersReload();
-            }, ADMIN_RIDER_SYNC_INTERVAL_MS);
         }
 
         function flushPendingRiderUpdatesDebounced() {
@@ -329,15 +305,12 @@
         renderPickupOptions();
         loadPendingRiders();
         initAdminMap();
-        loadAllRidersMapData();
-        startAdminRiderLiveSync();
 
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
                 if (socket.connected) {
                     socket.emit('admin_request_online_riders');
                 }
-                scheduleRidersReload();
             }
         });
 
@@ -418,7 +391,6 @@
 
             adminMap.on('moveend zoomend', () => {
                 subscribeToCurrentRegions();
-                scheduleRidersReload();
             });
             subscribeToCurrentRegions();
 
@@ -625,64 +597,6 @@
             document.getElementById('totalRidersCount').textContent = String(totalCount);
             setOnlineRidersCount(onlineCount);
             document.getElementById('mappedRidersCount').textContent = String(mapped);
-        }
-
-        async function loadAllRidersMapData() {
-            try {
-                pruneLiveOnlineRiders();
-                const mapQuery = new URLSearchParams({
-                    onlineOnly: 'true',
-                    limit: '2000'
-                });
-
-                const statsQuery = new URLSearchParams({
-                    limit: '5000'
-                });
-
-                const [mapResponse, statsResponse] = await Promise.all([
-                    fetch(`/api/admin/riders?${mapQuery.toString()}`, { credentials: 'include' }),
-                    fetch(`/api/admin/riders?${statsQuery.toString()}`, { credentials: 'include' })
-                ]);
-
-                const [mapData, statsData] = await Promise.all([
-                    mapResponse.json(),
-                    statsResponse.json()
-                ]);
-                if (!mapResponse.ok || !statsResponse.ok) return;
-
-                const dedupeRiders = (riders = []) => riders.filter((rider, idx, arr) => {
-                    const currentId = String(rider?._id || rider?.id || '');
-                    if (!currentId) return true;
-                    return arr.findIndex((x) => String(x?._id || x?.id || '') === currentId) === idx;
-                });
-
-                const allRiders = dedupeRiders(statsData.riders || []);
-                const mapRiders = dedupeRiders(mapData.riders || []);
-                const onlineRiders = mapRiders.filter((r) => isRiderLiveOnline(r));
-                const totalFromStats = Number(statsData.totalCount ?? statsData.totalRidersCount);
-                const onlineFromStats = Number(statsData.onlineRidersCount);
-                const normalizedOnlineFromStats = Number.isFinite(onlineFromStats) ? onlineFromStats : 0;
-                // Use the larger value to avoid stale/empty socket snapshots forcing the count to zero.
-                const onlineCount = hasLiveOnlineSnapshot
-                    ? Math.max(liveOnlineRiderIds.size, normalizedOnlineFromStats)
-                    : normalizedOnlineFromStats;
-
-                refreshRiderMapCounts({
-                    riders: allRiders,
-                    total: totalFromStats,
-                    online: onlineCount
-                });
-
-                const nextIds = new Set(onlineRiders.map((r) => getRiderId(r)));
-                Array.from(riderMarkers.keys()).forEach((id) => {
-                    if (!nextIds.has(id)) removeRiderMarker(id);
-                });
-                onlineRiders.forEach((rider) => upsertRiderMarker(rider));
-                fitMapToRiders();
-                setTimeout(() => adminMap && adminMap.invalidateSize(), 50);
-            } catch (error) {
-                // Ignore map refresh network errors to keep admin panel usable.
-            }
         }
 
         async function verifyRider(riderId, status) {

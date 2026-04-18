@@ -236,9 +236,19 @@ const broadcastOnlineRiders = async (io) => {
 export const registerRider = async (req, res) => {
     try {
         const { name, phone, email, Location, direction, vehicleType, aadharNumber, panNumber, licenseNumberText, RcNumber } = req.body;
+        const normalizedAadharNumber = String(aadharNumber || '').trim();
+        const normalizedPanNumber = String(panNumber || '').trim();
+        const normalizedLicenseNumber = String(licenseNumberText || '').trim();
+        const normalizedRcNumber = String(RcNumber || '').trim();
 
         if (email && !email.endsWith('@gmail.com')) {
             return res.status(400).json({ message: "Only @gmail.com email addresses are allowed" });
+        }
+
+        if (!normalizedAadharNumber || !normalizedPanNumber || !normalizedLicenseNumber || !normalizedRcNumber) {
+            return res.status(400).json({
+                message: "Aadhar number, PAN number, license number, and RC number are required"
+            });
         }
 
         if (phone) {
@@ -264,6 +274,12 @@ export const registerRider = async (req, res) => {
         const licenseFile = getFile(req.files, 'licenseNumber');
         const rcFile = getFile(req.files, 'Rcnumber');
 
+        if (!aadharFile || !panCardFile || !licenseFile || !rcFile) {
+            return res.status(400).json({
+                message: "Aadhar image, PAN image, license image, and RC image are required"
+            });
+        }
+
         const [
             profilePhoto,
             selfiePhoto,
@@ -283,13 +299,13 @@ export const registerRider = async (req, res) => {
         const documents = {
             selfiePhoto,
             Aadhar: aadharPhoto,
-            aadharNumber,
+            aadharNumber: normalizedAadharNumber,
             PanCardDetails: panCardPhoto,
-            panNumber,
+            panNumber: normalizedPanNumber,
             licenseNumber: licensePhoto,
-            licenseNumberText,
+            licenseNumberText: normalizedLicenseNumber,
             Rcnumber: rcPhoto,
-            rcNumber: RcNumber,
+            rcNumber: normalizedRcNumber,
             vehicleType
         };
 
@@ -304,7 +320,7 @@ export const registerRider = async (req, res) => {
             expiresIn: jwtConfig.expiresIn,
             algorithm: jwtConfig.algorithm
         });
-        addTokenSession(rider, token);
+        addTokenSession(rider, token, 1);
         await rider.save();
         setAuthCookie(res, token);
 
@@ -385,7 +401,7 @@ export const loginRider = async (req, res) => {
                 expiresIn: jwtConfig.expiresIn,
                 algorithm: jwtConfig.algorithm
             });
-            addTokenSession(rider, token);
+            addTokenSession(rider, token, 1);
             await rider.save();
             setAuthCookie(res, token);
 
@@ -472,7 +488,7 @@ export const loginRider = async (req, res) => {
             algorithm: jwtConfig.algorithm
         });
 
-        addTokenSession(rider, token);
+        addTokenSession(rider, token, 1);
         await rider.save();
 
         setAuthCookie(res, token);
@@ -1400,11 +1416,6 @@ export const verifyOTPAndDeliver = async (req, res) => {
         order.status = "delivered";
         order.orderState = "DELIVERED";
         order.deliveredAt = new Date();
-
-        console.log("Entered OTP:", otp);
-        console.log("Stored OTP:", rider.otp);
-        console.log("Expires:", rider.otpExpires);
-        console.log("Now:", Date.now());
 
         // Add to history
         order.history = order.history || [];

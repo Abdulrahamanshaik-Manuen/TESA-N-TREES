@@ -3,6 +3,7 @@ import Rider from '../models/rider.js';
 import Admin from '../models/admin.js';
 import User from '../models/customer.js';
 import jwtConfig from '../config/jwt.js';
+import { hashToken } from '../utils/tokenSession.js';
 
 const getBearerTokenFromRequest = (req) => {
     const authHeader = String(req.headers['authorization'] || '').trim();
@@ -74,6 +75,17 @@ export const authenticateToken = async (req, res, next) => {
                 const resolvedIdentity = await resolveAuthenticatedEntity(payload);
                 if (!resolvedIdentity) {
                     continue;
+                }
+
+                const storedSessions = Array.isArray(resolvedIdentity.entity.authTokens)
+                    ? resolvedIdentity.entity.authTokens
+                    : [];
+                if (storedSessions.length > 0) {
+                    const tokenHash = hashToken(token);
+                    const matchedSession = storedSessions.some((session) => session.tokenHash === tokenHash);
+                    if (!matchedSession) {
+                        continue;
+                    }
                 }
 
                 req.user = {

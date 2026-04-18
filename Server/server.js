@@ -339,7 +339,7 @@ io.on('connection', (socket) => {
     });
 
     // Socket events keep live connection presence only.
-    // Persistent availability must be changed via /api/rider/toggle-online.
+    // Persistent availability must be c  hanged via /api/rider/toggle-online.
     socket.on('rider-online', async () => {
         let riderId = socket.data.riderId;
         if (!riderId) riderId = getSocketRiderIdFromToken(socket);
